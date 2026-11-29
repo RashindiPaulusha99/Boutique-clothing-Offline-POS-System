@@ -312,6 +312,17 @@ a {
   border-color: #c9c4ff;
   color: var(--brand);
 }
+.icon-button.syncing {
+  border-color: #d7d2ff;
+  color: var(--brand);
+  opacity: 1;
+}
+.icon-button.syncing svg {
+  animation: sync-spin 0.9s linear infinite;
+}
+@keyframes sync-spin {
+  to { transform: rotate(360deg); }
+}
 .icon-button.small {
   width: 30px;
   height: 30px;
@@ -320,6 +331,170 @@ a {
   border-radius: 50%;
   background: #fbe6df;
   color: #c47058;
+}
+.signed-in-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #514d60;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.logout-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 35px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  color: #686477;
+  font-size: 11px;
+  font-weight: 600;
+}
+.logout-button:hover {
+  border-color: #d7d2ff;
+  background: #f8f7ff;
+  color: var(--brand);
+}
+.login-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 12% 10%, #eeeaff 0, transparent 38%),
+    radial-gradient(ellipse at 90% 90%, #f5e9e5 0, transparent 34%),
+    #f8f8fb;
+}
+.login-card {
+  width: min(100%, 420px);
+  padding: 38px;
+  border: 1px solid #eeedf3;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 20px 60px rgba(47, 43, 61, 0.1);
+}
+.login-brand-mark {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 24px;
+  border-radius: 12px;
+  background: #f0efff;
+  color: var(--brand);
+}
+.login-card .eyebrow {
+  margin-bottom: 8px;
+}
+.login-card h1 {
+  margin: 0;
+  color: var(--ink);
+  font: 700 25px 'Plus Jakarta Sans', sans-serif;
+  letter-spacing: -0.04em;
+}
+.login-subtitle {
+  margin: 8px 0 25px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.login-form {
+  display: grid;
+  gap: 9px;
+}
+.login-form label {
+  margin-top: 7px;
+  color: #5d596b;
+  font-size: 11px;
+  font-weight: 700;
+}
+.login-form > input,
+.login-password-wrap {
+  width: 100%;
+  height: 43px;
+  border: 1px solid #e7e5ee;
+  border-radius: 7px;
+  background: #fff;
+}
+.login-form > input,
+.login-password-wrap input {
+  padding: 0 12px;
+  color: var(--ink);
+  font-size: 12px;
+  outline: none;
+}
+.login-form > input:focus,
+.login-password-wrap:focus-within {
+  border-color: #aaa3ff;
+  box-shadow: 0 0 0 3px #7367f01a;
+}
+.login-password-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-left: 12px;
+  color: #a09bab;
+}
+.login-password-wrap input {
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  padding-left: 0;
+  border: 0;
+  background: transparent;
+}
+.login-password-wrap input:focus {
+  outline: none;
+}
+.login-submit {
+  height: 44px;
+  margin-top: 13px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--brand);
+  color: white;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 7px 16px #7367f033;
+}
+.login-submit:hover {
+  background: #6558e8;
+}
+.login-error {
+  margin: 3px 0 0;
+  color: #c34343;
+  font-size: 11px;
+}
+.demo-credentials {
+  display: grid;
+  gap: 7px;
+  margin-top: 21px;
+  padding: 13px 14px;
+  border: 1px solid #eceaff;
+  border-radius: 8px;
+  background: #faf9ff;
+  color: #716d80;
+  font-size: 10px;
+}
+.demo-credentials strong {
+  margin-bottom: 2px;
+  color: #514d60;
+  font-size: 10px;
+}
+.demo-credentials code {
+  color: #5146c8;
+  font-size: 10px;
+}
+.login-demo-note {
+  margin: 13px 0 0;
+  color: #9692a1;
+  font-size: 9px;
+  line-height: 1.55;
 }
 .page-heading {
   padding: 26px 30px 20px;
@@ -1722,6 +1897,14 @@ tbody tr:last-child td {
   .top-actions {
     gap: 8px;
   }
+  .signed-in-user span,
+  .logout-button span {
+    display: none;
+  }
+  .logout-button {
+    width: 34px;
+    padding: 0;
+  }
   .page-heading h1 {
     font-size: 21px;
   }
@@ -1776,6 +1959,9 @@ tbody tr:last-child td {
   }
   .modal {
     padding: 17px;
+  }
+  .login-card {
+    padding: 28px 23px;
   }
 }
 @media print {

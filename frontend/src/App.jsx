@@ -12,6 +12,8 @@ import {
   CreditCard,
   History,
   LayoutDashboard,
+  LogOut,
+  LockKeyhole,
   Minus,
   Plus,
   Printer,
@@ -34,6 +36,9 @@ import { createLocalReturn, createLocalSale } from './transactions';
 
 const CURRENCY = import.meta.env.VITE_CURRENCY || 'USD';
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
+const AUTH_STORAGE_KEY = 'boutique-demo-user';
+const DEMO_USERNAME = 'cashier';
+const DEMO_PASSWORD = 'Boutique123';
 const currencySymbol =
   new Intl.NumberFormat('en-US', {
     style: 'currency',
@@ -78,7 +83,95 @@ function useCatalog(storeId) {
   return [items, reload];
 }
 
+function readSavedUser() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || 'null');
+    return saved?.username?.toLowerCase() === DEMO_USERNAME ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
 function App() {
+  const [user, setUser] = useState(readSavedUser);
+
+  const signIn = (username, password) => {
+    if (username.trim().toLowerCase() !== DEMO_USERNAME || password !== DEMO_PASSWORD) {
+      return false;
+    }
+    const signedInUser = { username: 'Cashier' };
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(signedInUser));
+    setUser(signedInUser);
+    return true;
+  };
+
+  const signOut = () => {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+    setUser(null);
+  };
+
+  return user ? <POSWorkspace user={user} onLogout={signOut} /> : <LoginPage onLogin={signIn} />;
+}
+
+function LoginPage({ onLogin }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+
+  const submit = (event) => {
+    event.preventDefault();
+    if (!onLogin(username, password)) {
+      setError('That username or password is not correct.');
+      return;
+    }
+    setError('');
+  };
+
+  return (
+    <main className="login-page">
+      <section className="login-card" aria-labelledby="login-title">
+        <div className="login-brand-mark"><ShoppingBag size={22} /></div>
+        <div className="eyebrow">BOUTIQUE RETAIL POS</div>
+        <h1 id="login-title">Welcome back</h1>
+        <p className="login-subtitle">Sign in to continue to your store workspace.</p>
+        <form className="login-form" onSubmit={submit}>
+          <label htmlFor="login-username">Username</label>
+          <input
+            id="login-username"
+            autoComplete="username"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            placeholder="Enter username"
+            required
+          />
+          <label htmlFor="login-password">Password</label>
+          <div className="login-password-wrap">
+            <LockKeyhole size={16} />
+            <input
+              id="login-password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Enter password"
+              required
+            />
+          </div>
+          {error && <p className="login-error" role="alert">{error}</p>}
+          <button className="login-submit" type="submit">Sign in</button>
+        </form>
+        <div className="demo-credentials">
+          <strong>Shared demo login</strong>
+          <span>Username: <code>cashier</code></span>
+          <span>Password: <code>Boutique123</code></span>
+        </div>
+        <p className="login-demo-note">Demo access only. This sign-in is stored on this device and does not secure the backend.</p>
+      </section>
+    </main>
+  );
+}
+
+function POSWorkspace({ user, onLogout }) {
   const location = useLocation();
   const [activeStoreId, setActiveStoreId] = useState(
     localStorage.getItem('boutique-active-store-id') || 'darimac-demo-store',
@@ -111,6 +204,7 @@ function App() {
   const [notice, setNotice] = useState('');
   const [section, setSection] = useState('');
   const [storeMenuOpen, setStoreMenuOpen] = useState(false);
+  const [resyncing, setResyncing] = useState(false);
 
   const refreshRecords = useCallback(async () => {
     const [events, savedSales, savedReturns, savedItems] = await Promise.all([
@@ -572,21 +666,55 @@ function App() {
               {pending} pending
             </div>
             <button
-              className="icon-button"
-              title="Retry sync now"
+              type="button"
+              className={`icon-button ${resyncing ? 'syncing' : ''}`}
+              title={resyncing ? 'Sync in progress' : 'Retry sync now'}
+              aria-label={resyncing ? 'Sync in progress' : 'Retry sync now'}
+              disabled={resyncing}
               onClick={async () => {
-                await db.outbox.toCollection().modify((event) => {
-                  if (event.status !== 'synced') {
-                    event.nextAttemptAt = 0;
-                    event.status = 'pending';
+                setResyncing(true);
+                try {
+                  await db.outbox.toCollection().modify((event) => {
+                    if (event.status !== 'synced') {
+                      event.nextAttemptAt = 0;
+                      event.status = 'pending';
+                    }
+                  });
+                  const available = await checkServerConnection();
+                  setApiAvailable(available);
+                  if (!available) {
+                    await refreshRecords();
+                    setNotice('Cannot sync right now. The POS API is offline; your sales remain saved on this device.');
+                    return;
                   }
-                });
-                syncPending().then(refreshRecords);
+                  await syncPending();
+                  await refreshRecords();
+                  const remaining = await db.outbox
+                    .filter((event) => event.status !== 'synced')
+                    .count();
+                  setNotice(
+                    remaining === 0
+                      ? 'Sync complete. All local sales are up to date.'
+                      : `${remaining} item${remaining === 1 ? '' : 's'} still need syncing. Check the backend logs.`,
+                  );
+                } catch (error) {
+                  setNotice(`Sync could not finish: ${error.message}`);
+                  await refreshRecords();
+                } finally {
+                  setResyncing(false);
+                }
               }}
             >
               <RefreshCw size={17} />
             </button>
-            <div className="avatar">A</div>
+            <div className="signed-in-user" title={`Signed in as ${user.username}`}>
+              <div className="avatar">{user.username.slice(0, 1).toUpperCase()}</div>
+              <span>{user.username}</span>
+            </div>
+            <button type="button" className="logout-button" onClick={onLogout} title="Sign out">
+              <LogOut size={16} />
+              <span>Logout</span>
+            </button>
           </div>
         </header>
         <Routes>
