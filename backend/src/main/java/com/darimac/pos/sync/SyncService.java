@@ -22,7 +22,8 @@ public class SyncService {
     @Transactional
     public boolean process(UUID idempotencyKey, JsonNode event) {
         String eventType = event.path("eventType").asText("");
-        if (!eventType.equals("SALE") && !eventType.equals("RETURN") && !eventType.equals("ADJUSTMENT")) {
+        if (!eventType.equals("SALE") && !eventType.equals("RETURN") && !eventType.equals("ADJUSTMENT")
+            && !eventType.equals("PRODUCT_UPSERT") && !eventType.equals("VARIANT_UPSERT")) {
             throw new IllegalArgumentException("Unsupported event type");
         }
         String payload;
@@ -40,7 +41,9 @@ public class SyncService {
         try {
             if (eventType.equals("SALE")) processSale(event.path("payload"));
             else if (eventType.equals("RETURN")) processReturn(event.path("payload"));
-            else processAdjustment(event.path("payload"));
+            else if (eventType.equals("ADJUSTMENT")) processAdjustment(event.path("payload"));
+            else if (eventType.equals("PRODUCT_UPSERT")) processProduct(event.path("payload"));
+            else processVariant(event.path("payload"), event.path("createdAt").asText());
             jdbc.update("UPDATE sync_events SET status='synced', processed_at=now() WHERE idempotency_key=?", idempotencyKey);
             return false;
         } catch (DataAccessException | IllegalArgumentException error) {
@@ -136,6 +139,53 @@ public class SyncService {
             VALUES (?, ?, ?, now()) ON CONFLICT (id) DO UPDATE SET last_seen_at=now()
             """, terminalId, storeId, payload.path("terminalId").asText("unknown-terminal"));
         addMovement(storeId, variantId, null, null, quantity, "ADJUSTMENT", payload.path("createdAt").asText(), terminalId);
+    }
+
+    private void processProduct(JsonNode payload) {
+        UUID productId = uuid(payload, "id");
+        String name = payload.path("name").asText("").trim();
+        String category = payload.path("category").asText("").trim();
+        if (name.isEmpty() || category.isEmpty()) throw new IllegalArgumentException("Product name and category are required");
+        jdbc.update("""
+            INSERT INTO products (id, name, description, category, active, updated_at)
+            VALUES (?, ?, ?, ?, ?, now())
+            ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, description=EXCLUDED.description,
+              category=EXCLUDED.category, active=EXCLUDED.active, updated_at=now()
+            """, productId, name, payload.path("description").asText(""), category, payload.path("active").asBoolean(true));
+    }
+
+    private void processVariant(JsonNode payload, String createdAt) {
+        UUID variantId = uuid(payload, "id");
+        UUID productId = uuid(payload, "productId");
+        String sku = payload.path("sku").asText("").trim();
+        String barcode = payload.path("barcode").asText("").trim();
+        String size = payload.path("size").asText("").trim();
+        String color = payload.path("color").asText("").trim();
+        long priceCents = payload.path("priceCents").asLong(-1);
+        long openingStock = payload.path("openingStock").asLong(0);
+        if (sku.isEmpty() || barcode.isEmpty() || size.isEmpty() || color.isEmpty() || priceCents < 0 || openingStock < 0) {
+            throw new IllegalArgumentException("Variant SKU, barcode, size, color, price, and stock must be valid");
+        }
+        jdbc.update("""
+            INSERT INTO product_variants (id, product_id, size, color, sku, barcode, price_cents, currency, active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET product_id=EXCLUDED.product_id, size=EXCLUDED.size, color=EXCLUDED.color,
+              sku=EXCLUDED.sku, barcode=EXCLUDED.barcode, price_cents=EXCLUDED.price_cents,
+              currency=EXCLUDED.currency, active=EXCLUDED.active
+            """, variantId, productId, size, color, sku, barcode, priceCents,
+            payload.path("currency").asText("USD"), payload.path("active").asBoolean(true));
+
+        UUID storeId = stableUuid(payload.path("storeId").asText("darimac-demo-store"));
+        int openingBalance = jdbc.update("""
+            INSERT INTO inventory_balances (store_id, variant_id, quantity, updated_at)
+            VALUES (?, ?, ?, now()) ON CONFLICT (store_id, variant_id) DO NOTHING
+            """, storeId, variantId, openingStock);
+        if (openingBalance > 0 && openingStock > 0) {
+            jdbc.update("""
+                INSERT INTO inventory_movements (id, store_id, variant_id, movement_type, quantity, created_at)
+                VALUES (?, ?, ?, 'OPENING', ?, ?::timestamptz)
+                """, UUID.randomUUID(), storeId, variantId, openingStock, createdAt);
+        }
     }
 
     private void addMovement(UUID storeId, UUID variantId, UUID saleId, UUID returnId, long quantity, String type, String createdAt, UUID terminalId) {

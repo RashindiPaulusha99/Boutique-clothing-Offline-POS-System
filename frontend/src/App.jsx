@@ -86,6 +86,7 @@ function App() {
   const [returnQty, setReturnQty] = useState({});
   const [notice, setNotice] = useState('');
   const [section, setSection] = useState('');
+  const [storeMenuOpen, setStoreMenuOpen] = useState(false);
 
   const refreshRecords = useCallback(async () => {
     const [events, savedSales] = await Promise.all([
@@ -336,14 +337,32 @@ function App() {
           Sales & returns
         </NavLink>
         <div className="sidebar-bottom">
-          <div className="store-card">
+          <button
+            type="button"
+            className="store-card"
+            aria-expanded={storeMenuOpen}
+            aria-haspopup="true"
+            onClick={() => setStoreMenuOpen((open) => !open)}
+          >
             <div className="store-icon">B</div>
             <div>
               <strong>Boutique Store</strong>
               <span>Colombo · Main store</span>
             </div>
-            <ChevronDown size={15} />
-          </div>
+            <ChevronDown size={15} className={storeMenuOpen ? 'store-chevron open' : 'store-chevron'} />
+          </button>
+          {storeMenuOpen && (
+            <div className="store-menu" role="group" aria-label="Store location">
+              <div className="store-menu-item" aria-current="true">
+                <span>
+                  <strong>Boutique Store</strong>
+                  <small>Colombo · Main store</small>
+                </span>
+                <Check size={15} aria-label="Current store" />
+              </div>
+              <p>Only one store is configured.</p>
+            </div>
+          )}
           <div className="terminal-caption">
             <span className="green-dot" /> Terminal{' '}
             {terminalId.slice(0, 8).toUpperCase()}
@@ -899,11 +918,170 @@ function App() {
 function InventoryPage({ catalog, reload }) {
   const [term, setTerm] = useState('');
   const [saved, setSaved] = useState(false);
+  const [modal, setModal] = useState('');
+  const [editingId, setEditingId] = useState('');
+  const [formError, setFormError] = useState('');
+  const [form, setForm] = useState({
+    productId: '',
+    productName: '',
+    category: 'Tops',
+    description: '',
+    color: '',
+    size: '',
+    sku: '',
+    barcode: '',
+    price: '',
+    stock: '0',
+  });
+  const products = Array.from(
+    new Map(catalog.map((item) => [item.product?.id, item.product])).values(),
+  ).filter(Boolean);
   const rows = catalog.filter((item) =>
     `${item.product?.name} ${item.sku} ${item.barcode}`
       .toLowerCase()
       .includes(term.toLowerCase()),
   );
+  const startProduct = () => {
+    setForm({
+      productId: '',
+      productName: '',
+      category: 'Tops',
+      description: '',
+      color: '',
+      size: '',
+      sku: '',
+      barcode: '',
+      price: '',
+      stock: '0',
+    });
+    setEditingId('');
+    setFormError('');
+    setModal('product');
+  };
+  const startVariant = (item) => {
+    setForm({
+      productId: item?.product?.id || products[0]?.id || '',
+      productName: item?.product?.name || '',
+      category: item?.product?.category || 'Tops',
+      description: item?.product?.description || '',
+      color: item?.color || '',
+      size: item?.size || '',
+      sku: item?.sku || '',
+      barcode: item?.barcode || '',
+      price: item ? (item.priceCents / 100).toFixed(2) : '',
+      stock: String(item?.stock ?? 0),
+    });
+    setEditingId(item?.id || '');
+    setFormError('');
+    setModal(item ? 'edit' : 'variant');
+  };
+  const saveCatalogItem = async (event) => {
+    event.preventDefault();
+    setFormError('');
+    const isNewProduct = modal === 'product';
+    const isEditing = modal === 'edit';
+    const productName = form.productName.trim();
+    const category = form.category.trim();
+    const color = form.color.trim();
+    const size = form.size.trim();
+    const sku = form.sku.trim().toUpperCase();
+    const barcode = form.barcode.trim();
+    const price = Number(form.price);
+    const openingStock = Number(form.stock);
+    if ((isNewProduct || isEditing) && (!productName || !category)) {
+      setFormError('Enter a product name and category.');
+      return;
+    }
+    if (!color || !size || !sku || !barcode) {
+      setFormError('Color, size, SKU, and barcode are required.');
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      setFormError('Enter a valid retail price.');
+      return;
+    }
+    if (!isEditing && (!Number.isInteger(openingStock) || openingStock < 0)) {
+      setFormError('Opening stock must be a whole number of zero or more.');
+      return;
+    }
+
+    const skuMatch = await db.variants.where('sku').equals(sku).first();
+    const barcodeMatch = await db.variants.where('barcode').equals(barcode).first();
+    if (skuMatch && skuMatch.id !== editingId) {
+      setFormError('That SKU is already in use.');
+      return;
+    }
+    if (barcodeMatch && barcodeMatch.id !== editingId) {
+      setFormError('That barcode is already in use.');
+      return;
+    }
+
+    const currentProduct = products.find((item) => item.id === form.productId);
+    if (!isNewProduct && !isEditing && !currentProduct) {
+      setFormError('Choose a product for this variant.');
+      return;
+    }
+    const product = {
+      id: isNewProduct ? makeId() : form.productId,
+      name: productName || currentProduct?.name,
+      category: category || currentProduct?.category,
+      description: form.description.trim() || `${productName || currentProduct?.name} apparel`,
+      active: true,
+    };
+    const variant = {
+      id: isEditing ? editingId : makeId(),
+      productId: product.id,
+      color,
+      size,
+      sku,
+      barcode,
+      priceCents: Math.round(price * 100),
+      currency: CURRENCY,
+      stock: isEditing ? (catalog.find((item) => item.id === editingId)?.stock || 0) : openingStock,
+      active: true,
+    };
+    const created = Date.now();
+    const productEvent = enqueue('PRODUCT_UPSERT', product, new Date(created).toISOString());
+    const variantEvent = enqueue(
+      'VARIANT_UPSERT',
+      {
+        ...variant,
+        storeId: 'darimac-demo-store',
+        openingStock: isEditing ? 0 : openingStock,
+      },
+      new Date(created + 1).toISOString(),
+    );
+    try {
+      await db.transaction('rw', db.products, db.variants, db.movements, db.outbox, async () => {
+        if (isNewProduct || isEditing) await db.products.put(product);
+        if (isEditing) await db.variants.put(variant);
+        else await db.variants.add(variant);
+        if (!isEditing && openingStock > 0) {
+          await db.movements.add({
+            id: makeId(),
+            storeId: 'darimac-demo-store',
+            variantId: variant.id,
+            type: 'OPENING',
+            quantity: openingStock,
+            createdAt: variantEvent.createdAt,
+            terminalId,
+          });
+        }
+        if (isNewProduct || isEditing) await db.outbox.add(productEvent);
+        await db.outbox.add(variantEvent);
+      });
+      await reload();
+      setModal('');
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2200);
+    } catch (error) {
+      setFormError(
+        error?.name === 'ConstraintError'
+          ? 'SKU or barcode already exists. Check both values and try again.'
+          : 'Could not save this catalog item. Please try again.',
+      );
+    }
+  };
   const adjust = async (item, value) => {
     const stock = Math.max(0, Number(value) || 0);
     const delta = stock - item.stock;
@@ -960,15 +1138,23 @@ function InventoryPage({ catalog, reload }) {
         <div className="table-toolbar">
           <div>
             <h2>Product variants</h2>
-            <p>Each size and color has a unique SKU.</p>
+            <p>Manage apparel products, variants, prices, and stock.</p>
           </div>
-          <div className="search-box compact">
-            <Search size={16} />
-            <input
-              value={term}
-              onChange={(e) => setTerm(e.target.value)}
-              placeholder="Search inventory"
-            />
+          <div className="inventory-actions">
+            <div className="search-box compact">
+              <Search size={16} />
+              <input
+                value={term}
+                onChange={(e) => setTerm(e.target.value)}
+                placeholder="Search inventory"
+              />
+            </div>
+            <button className="secondary-button inventory-action" onClick={() => startVariant()} disabled={!products.length}>
+              Add variant
+            </button>
+            <button className="primary-button inventory-action" onClick={startProduct}>
+              <Plus size={14} /> Add product
+            </button>
           </div>
         </div>
         <div className="table-scroll">
@@ -981,6 +1167,7 @@ function InventoryPage({ catalog, reload }) {
                 <th>PRICE</th>
                 <th>ON HAND</th>
                 <th>STATUS</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
@@ -1021,6 +1208,11 @@ function InventoryPage({ catalog, reload }) {
                       {item.stock < 3 ? 'Low stock' : 'In stock'}
                     </span>
                   </td>
+                  <td>
+                    <button className="text-button" onClick={() => startVariant(item)}>
+                      Edit
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -1029,10 +1221,85 @@ function InventoryPage({ catalog, reload }) {
         {saved && (
           <div className="save-toast">
             <Check size={14} />
-            Inventory updated locally
+            Catalog saved locally and queued to sync
           </div>
         )}
       </section>
+      {modal && (
+        <div className="modal-backdrop" onClick={() => setModal('')}>
+          <form className="modal catalog-modal" onSubmit={saveCatalogItem} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-heading">
+              <div>
+                <div className="eyebrow">APPAREL CATALOG</div>
+                <h2>{modal === 'product' ? 'Add product and first variant' : modal === 'edit' ? 'Edit product variant' : 'Add product variant'}</h2>
+              </div>
+              <button type="button" className="icon-button" aria-label="Close" onClick={() => setModal('')}>
+                <X size={16} />
+              </button>
+            </div>
+            {modal === 'variant' ? (
+              <label className="catalog-field">
+                <span>Product</span>
+                <select value={form.productId} onChange={(e) => setForm({ ...form, productId: e.target.value })} required>
+                  <option value="">Choose a product</option>
+                  {products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
+                </select>
+              </label>
+            ) : (
+              <div className="catalog-form-grid">
+                <label className="catalog-field catalog-field-wide">
+                  <span>Product name</span>
+                  <input value={form.productName} onChange={(e) => setForm({ ...form, productName: e.target.value })} maxLength={180} required />
+                </label>
+                <label className="catalog-field">
+                  <span>Category</span>
+                  <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                    {['Tops', 'Dresses', 'Trousers', 'Bottoms', 'Accessories', 'Other'].map((category) => <option key={category}>{category}</option>)}
+                  </select>
+                </label>
+                <label className="catalog-field">
+                  <span>Description (optional)</span>
+                  <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                </label>
+              </div>
+            )}
+            <div className="catalog-section-label">Variant details</div>
+            <div className="catalog-form-grid">
+              <label className="catalog-field">
+                <span>Color</span>
+                <input value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} maxLength={60} required />
+              </label>
+              <label className="catalog-field">
+                <span>Size</span>
+                <input value={form.size} onChange={(e) => setForm({ ...form, size: e.target.value })} maxLength={40} placeholder="e.g. M or One size" required />
+              </label>
+              <label className="catalog-field">
+                <span>SKU</span>
+                <input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} maxLength={80} required />
+              </label>
+              <label className="catalog-field">
+                <span>Barcode</span>
+                <input value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} maxLength={80} required />
+              </label>
+              <label className="catalog-field">
+                <span>Retail price ({CURRENCY})</span>
+                <input type="number" min="0" step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required />
+              </label>
+              {modal !== 'edit' && (
+                <label className="catalog-field">
+                  <span>Opening stock</span>
+                  <input type="number" min="0" step="1" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} required />
+                </label>
+              )}
+            </div>
+            {formError && <div className="catalog-error" role="alert">{formError}</div>}
+            <div className="catalog-actions">
+              <button type="button" className="secondary-button inventory-action" onClick={() => setModal('')}>Cancel</button>
+              <button type="submit" className="primary-button inventory-action">Save catalog item</button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

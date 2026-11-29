@@ -10,6 +10,9 @@ db.version(1).stores({
   returns: 'id, receiptId, createdAt, status',
   outbox: 'id, eventType, createdAt, status, nextAttemptAt, [createdAt+id]',
 });
+db.version(2).stores({
+  variants: 'id, productId, &sku, &barcode, size, color, active',
+});
 
 const sample = [
   [

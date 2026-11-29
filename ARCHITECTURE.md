@@ -106,6 +106,6 @@ Loyalty can add a customer lookup/selection and append earn/redeem entries to `l
 ## Current implementation gaps
 
 - The API is currently open for demo sync; add terminal enrollment/authentication and role checks before using real customer or sales data.
-- The backend accepts sales, returns, and stock adjustments. There is not yet a cloud catalog/stock pull endpoint or manager reconciliation UI.
+- The backend accepts product/variant upserts, sales, returns, and stock adjustments. There is not yet a cloud catalog/stock pull endpoint or manager reconciliation UI.
 - Receipt/history, partial local returns, inventory adjustments, PWA shell, and API idempotency are implemented as an MVP. Focused frontend and backend unit tests are written, but they have not run in this environment; browser-level offline/reload/printing tests and deployment are still pending.
 - No external card provider, real refund processor, customer loyalty workflow, BOGO authoring UI, multi-store management UI, or production backup restore drill is configured.

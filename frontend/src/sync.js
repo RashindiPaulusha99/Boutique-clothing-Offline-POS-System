@@ -61,12 +61,11 @@ export async function syncPending() {
   }
 }
 
-export function enqueue(eventType, payload) {
-  const now = new Date().toISOString();
+export function enqueue(eventType, payload, createdAt = new Date().toISOString()) {
   return {
     id: makeId(),
     eventType,
-    createdAt: now,
+    createdAt,
     status: 'pending',
     attempts: 0,
     nextAttemptAt: 0,
