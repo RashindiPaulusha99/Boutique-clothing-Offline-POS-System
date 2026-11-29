@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, seedCatalog } from './db';
-import { calculateTotals } from './pricing';
+import { calculateBogoDiscount, calculateTotals } from './pricing';
 import { buildReceiptHistory, searchReceiptHistory } from './receiptHistory';
 import { syncPending } from './sync';
 import { createLocalReturn, createLocalSale } from './transactions';
@@ -103,6 +103,89 @@ describe('durable local POS transactions', () => {
     expect((await db.outbox.where('eventType').equals('SALE').first()).payload.sale)
       .toMatchObject({ receiptId: receipt.receiptId, totalCents: 4950 });
     expect((await db.variants.get(variant.id)).stock).toBe(10);
+  });
+
+  it('snapshots BOGO discount on the sale and its line before tax', async () => {
+    const variant = await db.variants.where('sku').equals('TEE-NV-L').first();
+    const cart = [{
+      variantId: variant.id,
+      productId: variant.productId,
+      name: 'Summer Tee',
+      sku: variant.sku,
+      color: variant.color,
+      size: variant.size,
+      priceCents: variant.priceCents,
+      quantity: 2,
+    }];
+    const promotionDiscountCents = calculateBogoDiscount(cart, true);
+    const totals = calculateTotals(cart, 0, 'percent', 10, promotionDiscountCents);
+    const sale = await createLocalSale({
+      cart,
+      ...totals,
+      taxRate: 10,
+      tender: 'cash',
+      cashReceived: '30',
+      terminalId: 'TERM-TEST',
+      storeId: 'darimac-demo-store',
+      promotionDiscountCents,
+      promotionName: 'Buy 1, get 1 free',
+    });
+
+    expect(sale).toMatchObject({
+      subtotalCents: 5000,
+      promotionDiscountCents: 2500,
+      promotionName: 'Buy 1, get 1 free',
+      discountCents: 2500,
+      taxCents: 250,
+      totalCents: 2750,
+    });
+    expect(sale.items[0].discountCents).toBe(2500);
+    expect((await db.outbox.where('eventType').equals('SALE').first()).payload.sale)
+      .toMatchObject({ promotionName: 'Buy 1, get 1 free', promotionDiscountCents: 2500 });
+  });
+
+  it('earns loyalty points locally and queues customer, sale, and points in order', async () => {
+    const variant = await db.variants.where('sku').equals('TEE-NV-L').first();
+    const customer = {
+      id: 'loyalty-customer-test',
+      name: 'Test Customer',
+      phone: '+94770000000',
+      points: 0,
+      createdAt: new Date().toISOString(),
+    };
+    const sale = await createLocalSale({
+      cart: [{
+        variantId: variant.id,
+        productId: variant.productId,
+        name: 'Summer Tee',
+        sku: variant.sku,
+        color: variant.color,
+        size: variant.size,
+        priceCents: variant.priceCents,
+        quantity: 1,
+      }],
+      subtotal: 2500,
+      discountCents: 0,
+      taxCents: 250,
+      total: 2750,
+      taxRate: 10,
+      tender: 'cash',
+      cashReceived: '30',
+      terminalId: 'TERM-TEST',
+      storeId: 'darimac-demo-store',
+      customer,
+      loyaltyPointsEarned: 27,
+    });
+
+    expect(sale).toMatchObject({
+      customerName: 'Test Customer',
+      loyaltyPointsEarned: 27,
+    });
+    expect(await db.customers.get(customer.id)).toMatchObject({ points: 27 });
+    expect(await db.loyaltyTransactions.where('saleId').equals(sale.id).first())
+      .toMatchObject({ pointsDelta: 27, customerId: customer.id });
+    expect((await db.outbox.orderBy('sequence').toArray()).map((event) => event.eventType))
+      .toEqual(['CUSTOMER_UPSERT', 'SALE', 'LOYALTY_EARN']);
   });
 
   it('rejects cash below the total without saving a receipt or changing stock', async () => {

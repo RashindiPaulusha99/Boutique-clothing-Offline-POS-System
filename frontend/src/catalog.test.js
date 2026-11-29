@@ -72,4 +72,28 @@ describe('offline apparel catalog', () => {
     expect(findScannedVariant(catalog, '89000100001')?.sku).toBe('TEE-NV-L');
     expect(findScannedVariant(catalog, 'not-a-sku')).toBeUndefined();
   });
+
+  it('keeps each store’s stock separate for the same shared variant', async () => {
+    const variant = await db.variants.where('sku').equals('TEE-NV-L').first();
+    const secondStore = {
+      id: 'catalog-test-store-2',
+      code: 'TEST2',
+      name: 'Second Boutique',
+      active: true,
+    };
+    await db.stores.add(secondStore);
+    await db.storeStocks.put({
+      storeId: secondStore.id,
+      variantId: variant.id,
+      quantity: 3,
+    });
+
+    expect(await db.storeStocks.get(['darimac-demo-store', variant.id])).toMatchObject({
+      quantity: 12,
+    });
+    expect(await db.storeStocks.get([secondStore.id, variant.id])).toMatchObject({
+      quantity: 3,
+    });
+    expect(await db.variants.get(variant.id)).toMatchObject({ stock: 12 });
+  });
 });

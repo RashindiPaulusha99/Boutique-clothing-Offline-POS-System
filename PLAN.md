@@ -68,7 +68,7 @@ Each step should be committed independently once its acceptance check is met. No
 - Apply an explicit BOGO rule at checkout and snapshot its discount on the sale and receipt.
 - Register customers by phone, award points locally with the sale, and sync customer/loyalty ledger events idempotently.
 
-**Current state:** store switching and per-store stock, same-variant buy-one-get-one, and offline points earning are implemented. Promotion authoring, points redemption, cloud balance download, and return-point reversal remain follow-up work.
+**Current state:** frontend tests pass for independent stock per store, same-variant BOGO discount/tax and receipt snapshots, and local loyalty-point earning with ordered customer/sale/points events. Backend API checks synced a second store, opening inventory, customer, BOGO sale, and loyalty ledger; only the second store’s stock decreased. Promotion authoring, points redemption, cloud balance download, and return-point reversal remain follow-up work.
 
 ### 8. `test: cover offline sales, sync, returns, and pricing`
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateTotals } from './pricing';
+import { calculateBogoDiscount, calculateTotals } from './pricing';
 
 describe('checkout totals', () => {
   const cart = [
@@ -22,6 +22,23 @@ describe('checkout totals', () => {
       discountCents: 5000,
       taxCents: 0,
       total: 0,
+    });
+  });
+
+  it('discounts one unit for each same-variant pair in a BOGO offer before tax', () => {
+    const bogoCart = [
+      { priceCents: 2500, quantity: 3 },
+      { priceCents: 1250, quantity: 1 },
+    ];
+    const promotionDiscount = calculateBogoDiscount(bogoCart, true);
+
+    expect(promotionDiscount).toBe(2500);
+    expect(calculateBogoDiscount(bogoCart, false)).toBe(0);
+    expect(calculateTotals(bogoCart, 0, 'percent', 10, promotionDiscount)).toEqual({
+      subtotal: 8750,
+      discountCents: 2500,
+      taxCents: 625,
+      total: 6875,
     });
   });
 });
