@@ -40,7 +40,14 @@ Keep secrets out of Git, shell history, screenshots, and frontend variables. Fly
 
 ## 2. Set up the API host without Docker
 
-Create a 2 GB Ubuntu Droplet, add an SSH key, and allow inbound SSH, HTTP, and HTTPS in the cloud firewall. Keep application port 8080 bound to localhost through the reverse proxy; do not open it publicly. Install Java 17, Nginx, and Certbot from Ubuntu packages. Create a restricted service account and directories:
+Create a 2 GB Ubuntu Droplet, add an SSH key, and allow inbound SSH, HTTP, and HTTPS in the cloud firewall. Keep application port 8080 bound to localhost through the reverse proxy; do not open it publicly. Install Java 17, Nginx, and Certbot from Ubuntu packages:
+
+```bash
+sudo apt update
+sudo apt install -y openjdk-17-jre-headless nginx certbot python3-certbot-nginx
+```
+
+Create a restricted service account and directories:
 
 ```bash
 sudo useradd --system --home /opt/offline-pos --shell /usr/sbin/nologin posapi
@@ -82,7 +89,43 @@ ProtectHome=true
 WantedBy=multi-user.target
 ```
 
-Reload systemd, enable and start `offline-pos-api`, then inspect `systemctl status offline-pos-api` and `journalctl -u offline-pos-api -n 100`. Configure Nginx to proxy the API hostname to `http://127.0.0.1:8080`, preserving the `Host` and forwarding protocol headers. Point DNS to the Droplet, then issue/renew HTTPS with Certbot. Test `https://<api-domain>/api/health` before connecting the frontend. Do not put database credentials in Nginx configuration.
+Reload systemd, enable and start `offline-pos-api`:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now offline-pos-api
+sudo systemctl status offline-pos-api
+sudo journalctl -u offline-pos-api -n 100 --no-pager
+```
+
+Create `/etc/nginx/sites-available/offline-pos-api` (replace the example hostname with the API domain):
+
+```nginx
+server {
+    listen 80;
+    server_name api.example.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Point DNS to the Droplet, enable the site, validate Nginx, and obtain HTTPS:
+
+```bash
+sudo ln -s /etc/nginx/sites-available/offline-pos-api /etc/nginx/sites-enabled/offline-pos-api
+sudo nginx -t
+sudo systemctl reload nginx
+sudo certbot --nginx -d api.example.com
+```
+
+Test `https://api.example.com/api/health` before connecting the frontend. Do not put database credentials in Nginx configuration.
 
 ## 3. Publish the frontend
 
