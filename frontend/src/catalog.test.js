@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, seedCatalog } from './db';
+import { filterCatalog, findScannedVariant } from './catalogSearch';
 
 describe('offline apparel catalog', () => {
   beforeEach(async () => {
@@ -52,5 +53,23 @@ describe('offline apparel catalog', () => {
     await expect(
       db.variants.add({ ...existing, id: 'duplicate-barcode', sku: 'UNIQUE-SKU' }),
     ).rejects.toThrow();
+  });
+
+  it('searches by product details and resolves exact SKU or barcode scans', async () => {
+    const [products, variants] = await Promise.all([
+      db.products.toArray(),
+      db.variants.toArray(),
+    ]);
+    const catalog = variants.map((variant) => ({
+      ...variant,
+      stock: 12,
+      product: products.find((product) => product.id === variant.productId),
+    }));
+
+    expect(filterCatalog(catalog, 'Tops', '  summer tee ')).toHaveLength(4);
+    expect(filterCatalog(catalog, 'Bottoms', 'summer tee')).toHaveLength(0);
+    expect(findScannedVariant(catalog, ' tee-nv-l ')?.barcode).toBe('89000100001');
+    expect(findScannedVariant(catalog, '89000100001')?.sku).toBe('TEE-NV-L');
+    expect(findScannedVariant(catalog, 'not-a-sku')).toBeUndefined();
   });
 });

@@ -37,7 +37,7 @@ Each step should be committed independently once its acceptance check is met. No
 - Persist receipt, sale lines, stock movements, and outbox event atomically before success; support cash change and explicitly simulated card tender.
 - Add receipt display and print styling.
 
-**Current state:** core flow is implemented; automated pricing and transaction checks remain.
+**Current state:** automated search, SKU/barcode scan lookup, discount/tax math, quantity/stock updates, cash-shortfall rejection, receipt persistence, and outbox sale snapshot checks pass. Visual browser checkout and print-dialog behavior remain to be manually verified because browser control is unavailable in this environment.
 
 ### 4. `feat: add offline receipt lookup and returns`
 

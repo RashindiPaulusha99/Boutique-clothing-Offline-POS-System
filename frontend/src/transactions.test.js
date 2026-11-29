@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, seedCatalog } from './db';
+import { calculateTotals } from './pricing';
 import { createLocalReturn, createLocalSale } from './transactions';
 
 describe('durable local POS transactions', () => {
@@ -46,6 +47,91 @@ describe('durable local POS transactions', () => {
     db.close();
     await db.open();
     expect((await db.sales.get(sale.id)).receiptId).toBe(sale.receiptId);
+  });
+
+  it('saves discounted tax, cash change, receipt totals, and sale-line discount together', async () => {
+    const variant = await db.variants.where('sku').equals('TEE-NV-L').first();
+    const cart = [
+      {
+        variantId: variant.id,
+        productId: variant.productId,
+        name: 'Summer Tee',
+        sku: variant.sku,
+        color: variant.color,
+        size: variant.size,
+        priceCents: variant.priceCents,
+        quantity: 2,
+      },
+    ];
+    const totals = calculateTotals(cart, 10, 'percent', 10);
+    const receipt = await createLocalSale({
+      cart,
+      ...totals,
+      taxRate: 10,
+      tender: 'cash',
+      cashReceived: '60',
+      terminalId: 'TERM-TEST',
+      storeId: 'darimac-demo-store',
+    });
+
+    expect(totals).toEqual({
+      subtotal: 5000,
+      discountCents: 500,
+      taxCents: 450,
+      total: 4950,
+    });
+    expect(receipt).toMatchObject({
+      subtotalCents: 5000,
+      discountCents: 500,
+      taxCents: 450,
+      totalCents: 4950,
+      payment: {
+        method: 'cash',
+        amountCents: 4950,
+        receivedCents: 6000,
+        changeCents: 1050,
+      },
+    });
+    expect(receipt.items[0].discountCents).toBe(500);
+    expect(await db.sales.get(receipt.id)).toMatchObject({
+      receiptId: receipt.receiptId,
+      totalCents: 4950,
+      payment: { changeCents: 1050 },
+    });
+    expect((await db.outbox.where('eventType').equals('SALE').first()).payload.sale)
+      .toMatchObject({ receiptId: receipt.receiptId, totalCents: 4950 });
+    expect((await db.variants.get(variant.id)).stock).toBe(10);
+  });
+
+  it('rejects cash below the total without saving a receipt or changing stock', async () => {
+    const variant = await db.variants.where('sku').equals('TEE-NV-L').first();
+    await expect(
+      createLocalSale({
+        cart: [{
+          variantId: variant.id,
+          productId: variant.productId,
+          name: 'Summer Tee',
+          sku: variant.sku,
+          color: variant.color,
+          size: variant.size,
+          priceCents: variant.priceCents,
+          quantity: 1,
+        }],
+        subtotal: 2500,
+        discountCents: 0,
+        taxCents: 250,
+        total: 2750,
+        taxRate: 10,
+        tender: 'cash',
+        cashReceived: '27.49',
+        terminalId: 'TERM-TEST',
+        storeId: 'darimac-demo-store',
+      }),
+    ).rejects.toThrow('Cash received is less than the amount due');
+
+    expect(await db.sales.count()).toBe(0);
+    expect(await db.outbox.count()).toBe(0);
+    expect((await db.variants.get(variant.id)).stock).toBe(12);
   });
 
   it('rolls back every sale record if a cart variant is missing', async () => {

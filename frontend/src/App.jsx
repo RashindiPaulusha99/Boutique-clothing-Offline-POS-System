@@ -28,6 +28,7 @@ import {
 import { db, makeId, seedCatalog } from './db';
 import { checkServerConnection, enqueue, syncPending } from './sync';
 import { calculateBogoDiscount, calculateTotals } from './pricing';
+import { filterCatalog, findScannedVariant } from './catalogSearch';
 import { createLocalReturn, createLocalSale } from './transactions';
 
 const CURRENCY = import.meta.env.VITE_CURRENCY || 'USD';
@@ -232,16 +233,7 @@ function App() {
     [catalog],
   );
   const filtered = useMemo(() => {
-    const text = query.trim().toLowerCase();
-    return catalog.filter(
-      (item) =>
-        item.active &&
-        (category === 'All items' || item.product?.category === category) &&
-        (!text ||
-          `${item.product?.name} ${item.sku} ${item.barcode} ${item.color} ${item.size}`
-            .toLowerCase()
-            .includes(text)),
-    );
+    return filterCatalog(catalog, category, query);
   }, [catalog, category, query]);
   const requestedPromotionDiscountCents = calculateBogoDiscount(cart, bogoEnabled);
   const manualTotals = calculateTotals(cart, discount, discountKind, taxRate);
@@ -314,11 +306,7 @@ function App() {
 
   const handleBarcode = (event) => {
     if (event.key !== 'Enter') return;
-    const found = catalog.find(
-      (item) =>
-        item.sku.toLowerCase() === query.trim().toLowerCase() ||
-        item.barcode.toLowerCase() === query.trim().toLowerCase(),
-    );
+    const found = findScannedVariant(catalog, query);
     if (found) {
       const added = addItem(found);
       setQuery('');
