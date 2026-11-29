@@ -13,13 +13,15 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the data model, offline design, cost 
 
 ## Run locally
 
-Requirements: Node.js 20+, Java 17+, Maven 3.9+, and PostgreSQL 16+ (or Docker Compose).
+Requirements: Node.js 20+, Java 17+, Maven 3.9+, and a locally installed PostgreSQL 16+ server.
 
-1. Start PostgreSQL from the repository root:
+1. Start PostgreSQL using the service installed on your computer, then create the project database. For example, from PowerShell with PostgreSQL command-line tools on `PATH`:
 
    ```sh
-   docker compose up -d postgres
+   createdb -U postgres darimac_pos
    ```
+
+   You can also create a database named `darimac_pos` in pgAdmin. Keep PostgreSQL running while starting the API.
 
 2. Run the API. Flyway creates the schema and seeds the demo catalog on first startup:
 

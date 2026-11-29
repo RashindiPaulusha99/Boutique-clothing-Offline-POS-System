@@ -17,7 +17,7 @@ Each step should be committed independently once its acceptance check is met. No
 
 ### 1. `chore: scaffold split frontend and backend`
 
-- Set up the Vite React JavaScript app, Tailwind, PWA plugin, Java/Spring Boot Maven project, Docker Compose PostgreSQL, environment examples, and repository instructions.
+- Set up the Vite React JavaScript app, Tailwind, PWA plugin, Java/Spring Boot Maven project, PostgreSQL connection configuration, environment examples, and repository instructions.
 - Keep configuration in `frontend/` and `backend/`.
 
 **Current state:** scaffold files exist; dependency installation/build verification still needs to pass.

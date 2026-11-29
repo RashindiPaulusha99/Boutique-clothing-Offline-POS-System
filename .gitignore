@@ -1,0 +1,23 @@
+# JavaScript dependencies and build output
+**/node_modules/
+**/dist/
+**/coverage/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Java/Maven output and local dependency cache
+**/target/
+.m2/
+*.class
+
+# Local environment files and secrets
+**/.env
+**/.env.*
+!**/.env.example
+
+# Editor and operating-system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
