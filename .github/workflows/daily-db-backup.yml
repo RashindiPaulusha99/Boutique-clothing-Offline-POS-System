@@ -1,0 +1,35 @@
+name: Daily encrypted database backup
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install PostgreSQL client and age
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client age
+      - name: Export and encrypt database
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+        run: |
+          test -n "$DATABASE_URL"
+          test -n "$AGE_RECIPIENT"
+          pg_dump --format=custom --no-owner "$DATABASE_URL" --file=darimac-pos.dump
+          age --encrypt --recipient "$AGE_RECIPIENT" --output=darimac-pos.dump.age darimac-pos.dump
+          rm darimac-pos.dump
+      - name: Retain encrypted backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: darimac-pos-backup-${{ github.run_id }}
+          path: darimac-pos.dump.age
+          retention-days: 30
+          if-no-files-found: error
