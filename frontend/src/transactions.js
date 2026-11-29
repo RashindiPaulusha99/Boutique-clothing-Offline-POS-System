@@ -61,7 +61,7 @@ export async function createLocalSale({
           throw new Error(`Insufficient local stock for ${line.sku}`);
       }
       const sequence = (await db.sales.count()) + 1;
-      const receiptId = `DM-${now
+      const receiptId = `POS-${now
         .slice(2, 10)
         .replaceAll('-', '')}-${terminalId}-${String(sequence).padStart(
         5,

@@ -18,7 +18,7 @@ export function calculateTotals(cart, discount, discountKind, taxRate) {
         );
   const taxable = subtotal - discountCents;
   const taxCents = Math.round(
-    taxable * (Math.max(0, Number(taxRate) || 0) / 100),
+    taxable * (Math.min(100, Math.max(0, Number(taxRate) || 0)) / 100),
   );
   return { subtotal, discountCents, taxCents, total: taxable + taxCents };
 }

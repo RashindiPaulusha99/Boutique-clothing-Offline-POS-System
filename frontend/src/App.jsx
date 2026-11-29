@@ -30,6 +30,13 @@ import { calculateTotals } from './pricing';
 import { createLocalReturn, createLocalSale } from './transactions';
 
 const CURRENCY = import.meta.env.VITE_CURRENCY || 'USD';
+const currencySymbol =
+  new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: CURRENCY,
+  })
+    .formatToParts(0)
+    .find((part) => part.type === 'currency')?.value || CURRENCY;
 const money = (cents) =>
   new Intl.NumberFormat('en-US', {
     style: 'currency',
@@ -163,15 +170,26 @@ function App() {
   );
 
   const addItem = (item) => {
-    setCart((current) => {
-      const found = current.find((line) => line.variantId === item.id);
-      if (found)
-        return current.map((line) =>
+    const found = cart.find((line) => line.variantId === item.id);
+    const available = Math.max(0, item.stock || 0);
+    if ((found?.quantity || 0) >= available) {
+      setNotice(
+        available
+          ? `Only ${available} of ${item.sku} are available on this terminal.`
+          : `${item.sku} is out of stock on this terminal.`,
+      );
+      return false;
+    }
+    if (found) {
+      setCart((current) =>
+        current.map((line) =>
           line.variantId === item.id
             ? { ...line, quantity: line.quantity + 1 }
             : line,
-        );
-      return [
+        ),
+      );
+    } else {
+      setCart((current) => [
         ...current,
         {
           variantId: item.id,
@@ -184,8 +202,9 @@ function App() {
           quantity: 1,
           stock: item.stock,
         },
-      ];
-    });
+      ]);
+    }
+    return true;
   };
 
   const handleBarcode = (event) => {
@@ -193,12 +212,29 @@ function App() {
     const found = catalog.find(
       (item) =>
         item.sku.toLowerCase() === query.trim().toLowerCase() ||
-        item.barcode === query.trim(),
+        item.barcode.toLowerCase() === query.trim().toLowerCase(),
     );
     if (found) {
-      addItem(found);
+      const added = addItem(found);
       setQuery('');
-      setNotice(`${found.product.name} added to cart`);
+      if (added) setNotice(`${found.product.name} added to cart.`);
+    } else if (query.trim()) {
+      setNotice(`No exact SKU or barcode match for ${query.trim()}.`);
+    }
+  };
+
+  const clearCart = () => {
+    setCart([]);
+    setDiscount('');
+    setCashReceived('');
+  };
+
+  const removeCartItem = (variantId) => {
+    const remaining = cart.filter((item) => item.variantId !== variantId);
+    setCart(remaining);
+    if (!remaining.length) {
+      setDiscount('');
+      setCashReceived('');
     }
   };
 
@@ -491,6 +527,7 @@ function App() {
                             <span>
                               {item.color} · {item.size}
                             </span>
+                            <span className="product-sku">SKU: {item.sku}</span>
                             <div className="product-foot">
                               <b>{money(item.priceCents)}</b>
                               <span
@@ -531,7 +568,7 @@ function App() {
                         className="icon-button small"
                         title="Clear cart"
                         disabled={!cart.length}
-                        onClick={() => setCart([])}
+                        onClick={clearCart}
                       >
                         <Trash2 size={16} />
                       </button>
@@ -576,24 +613,25 @@ function App() {
                                   setCart((c) =>
                                     c.map((i) =>
                                       i.variantId === line.variantId
-                                        ? { ...i, quantity: i.quantity + 1 }
+                                          ? {
+                                              ...i,
+                                              quantity: Math.min(
+                                                i.quantity + 1,
+                                                catalog.find((item) => item.id === i.variantId)?.stock ?? i.stock,
+                                              ),
+                                            }
                                         : i,
                                     ),
                                   )
                                 }
+                                  disabled={line.quantity >= (catalog.find((item) => item.id === line.variantId)?.stock ?? line.stock)}
                               >
                                 <Plus size={13} />
                               </button>
                             </div>
                             <button
                               className="remove-line"
-                              onClick={() =>
-                                setCart((c) =>
-                                  c.filter(
-                                    (i) => i.variantId !== line.variantId,
-                                  ),
-                                )
-                              }
+                              onClick={() => removeCartItem(line.variantId)}
                             >
                               <X size={14} />
                             </button>
@@ -622,6 +660,8 @@ function App() {
                               aria-label="Discount amount"
                               type="number"
                               min="0"
+                              max={discountKind === 'percent' ? 100 : undefined}
+                              step={discountKind === 'percent' ? 1 : 0.01}
                               value={discount}
                               onChange={(e) => setDiscount(e.target.value)}
                               placeholder="Add discount"
@@ -632,7 +672,7 @@ function App() {
                               onChange={(e) => setDiscountKind(e.target.value)}
                             >
                               <option value="percent">%</option>
-                              <option value="fixed">$</option>
+                              <option value="fixed">{currencySymbol}</option>
                             </select>
                           </div>
                         </div>
@@ -767,7 +807,7 @@ function App() {
               <>
                 <label className="field-label">Cash received</label>
                 <div className="cash-input">
-                  <span>$</span>
+                    <span>{currencySymbol}</span>
                   <input
                     autoFocus
                     type="number"
