@@ -37,14 +37,14 @@ Each step should be committed independently once its acceptance check is met. No
 - Persist receipt, sale lines, stock movements, and outbox event atomically before success; support cash change and explicitly simulated card tender.
 - Add receipt display and print styling.
 
-**Current state:** automated search, SKU/barcode scan lookup, discount/tax math, quantity/stock updates, cash-shortfall rejection, receipt persistence, and outbox sale snapshot checks pass. Visual browser checkout and print-dialog behavior remain to be manually verified because browser control is unavailable in this environment.
+**Current state:** automated search, SKU/barcode scan lookup, discount/tax math, quantity/stock updates, cash-shortfall rejection, receipt persistence, and outbox sale snapshot checks pass. A headless Chrome checkout confirmed receipt content and one-page print output; native OS print-dialog/printer behavior is not exercised.
 
 ### 4. `feat: add offline receipt lookup and returns`
 
 - Search past locally stored receipts, show/print historical receipts, and process full/partial item returns.
 - Enforce return quantity against sold quantities, restore local stock once, and queue a simulated refund event.
 
-**Current state:** tests confirm local receipt lookup/search and return status survive IndexedDB close/reopen, partial returns restore stock, and over-returns are rejected. Sale and return events sync in sequence after reopening. Browser receipt printing remains to be manually verified.
+**Current state:** tests confirm local receipt lookup/search and return status survive IndexedDB close/reopen, partial returns restore stock, and over-returns are rejected. Sale and return events sync in sequence after reopening. A headless Chrome checkout/print run confirmed the Print receipt handler and produced a one-page receipt PDF.
 
 ### 5. `feat: add PostgreSQL schema and Spring sync API`
 
