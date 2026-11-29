@@ -18,7 +18,7 @@
 flowchart LR
   Cashier[Cashier / scanner] --> React[React POS]
   React --> Local[(IndexedDB via Dexie)]
-  Local --> Sale[Atomic sale / return / adjustment]
+  Local --> Sale[Catalog / sale / return / adjustment]
   Sale --> Ledger[Local inventory movements]
   Sale --> Queue[Durable ordered outbox]
   Queue --> Probe[API health check]
@@ -35,7 +35,7 @@ flowchart LR
 
 Each event receives a UUID on the terminal. A sale also receives a UUID transaction ID, receipt ID, terminal ID, terminal-local sequence number, timestamp, immutable price/tax/discount snapshot, and payment record before checkout succeeds. Receipt IDs include the terminal suffix to avoid collisions between terminal-local counters.
 
-The outbox is written in the same IndexedDB transaction as its sale/return/adjustment and stock movement. The UI's sync badge uses a real `/api/health` request with a timeout; `navigator.onLine` alone does not count as API availability. Pending events are sent oldest first (timestamp, then UUID for a stable tie-break). A timed-out request keeps the same idempotency UUID on retry and uses exponential backoff. The API inserts a unique idempotency row and the business records in one PostgreSQL transaction. If a response is lost after commit, retry returns the existing result instead of creating another receipt or movement.
+The outbox is written in the same IndexedDB transaction as its sale/return/adjustment and stock movement. The UI's sync badge uses a real `/api/health` request with a timeout; `navigator.onLine` alone does not count as API availability. Pending events are sent oldest first (timestamp, then UUID for a stable tie-break). A timed-out request keeps the same idempotency UUID on retry and uses exponential backoff. The API requires the `Idempotency-Key` header to match the event UUID, then inserts a unique idempotency row and business records in one PostgreSQL transaction. If a response is lost after commit, retry returns the existing result. The client also locks the payment action while a local sale is committing. The server skips child records and ledger movements when a sale or return ID already exists, even if a duplicate is submitted with a different event key.
 
 The current client stores event states (`pending`, `processing`, `failed`, `synced`) and an error message/next-attempt time. The sync UI exposes pending count and a manual retry button. The server event row records `processing`/`synced` inside the business transaction; a failed transaction rolls back the row so the same key can be retried.
 
@@ -59,7 +59,7 @@ Cash sales are recorded locally with amount received and change. Card is explici
 | Checkout | `sales` has a unique receipt per store and a unique terminal sequence. `sale_items` snapshots SKU, product name, size/color, unit price, quantity, discounts, tax, and any applied promotion. `payments` is one-to-one with a sale. |
 | Refunds | `pos_returns` references the original sale; `return_items` references both the return and original sale item, with quantity and amount. The API locks the sold line while checking aggregate returned quantity. |
 | Growth | `promotions.rule_config` stores rule data (for example BOGO eligibility and reward); applied promotion IDs and discount amounts are retained on sale lines. `customers` and idempotent `loyalty_transactions` provide an extension point for points earn/redeem. |
-| Sync | `sync_events.idempotency_key` is unique and stores the original event payload and status. |
+| Sync | `sync_events.id` and `sync_events.idempotency_key` are unique; the API requires them to be the same UUID and stores the event payload and status. |
 
 UUID IDs are generated on the terminal for sale/return/event records. Seeded catalog and store IDs are deterministic so the demo client and backend share identities. Money is integer cents; the demo defaults to USD and 10% tax on the discounted subtotal, rounded to the nearest cent. Tax rate is editable at checkout. Production tax inclusion, jurisdiction rules, currencies, and receipt numbering require store-specific configuration.
 

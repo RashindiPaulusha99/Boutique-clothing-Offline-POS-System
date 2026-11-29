@@ -21,6 +21,10 @@ public class SyncService {
 
     @Transactional
     public boolean process(UUID idempotencyKey, JsonNode event) {
+        UUID eventId = uuid(event, "id");
+        if (!eventId.equals(idempotencyKey)) {
+            throw new IllegalArgumentException("Event ID must match the Idempotency-Key header");
+        }
         String eventType = event.path("eventType").asText("");
         if (!eventType.equals("SALE") && !eventType.equals("RETURN") && !eventType.equals("ADJUSTMENT")
             && !eventType.equals("PRODUCT_UPSERT") && !eventType.equals("VARIANT_UPSERT")) {
@@ -34,7 +38,7 @@ public class SyncService {
             INSERT INTO sync_events (id, idempotency_key, event_type, payload, status, created_at, processed_at)
             VALUES (?, ?, ?, ?::jsonb, 'processing', ?, now())
             ON CONFLICT (idempotency_key) DO NOTHING
-            """, UUID.fromString(event.path("id").asText(idempotencyKey.toString())), idempotencyKey,
+            """, eventId, idempotencyKey,
             eventType, payload, event.path("createdAt").asText());
         if (inserted == 0) return true;
 
@@ -62,7 +66,7 @@ public class SyncService {
             VALUES (?, ?, ?, now())
             ON CONFLICT (id) DO UPDATE SET last_seen_at=now()
             """, terminalId, storeId, sale.path("terminalId").asText("unknown-terminal"));
-        jdbc.update("""
+        int saleInserted = jdbc.update("""
             INSERT INTO sales (id, store_id, terminal_id, receipt_id, sequence_no, status, currency,
               subtotal_cents, discount_cents, tax_cents, total_cents, created_at)
             VALUES (?, ?, ?, ?, ?, 'PAID', ?, ?, ?, ?, ?, ?::timestamptz)
@@ -70,6 +74,7 @@ public class SyncService {
             """, saleId, storeId, terminalId, sale.path("receiptId").asText(), sale.path("sequence").asLong(), sale.path("currency").asText("USD"),
             sale.path("subtotalCents").asLong(), sale.path("discountCents").asLong(), sale.path("taxCents").asLong(),
             sale.path("totalCents").asLong(), sale.path("createdAt").asText());
+        if (saleInserted == 0) return;
 
         JsonNode items = payload.path("items");
         if (!items.isArray() || items.isEmpty()) throw new IllegalArgumentException("Sale needs at least one line item");
@@ -104,12 +109,13 @@ public class SyncService {
         UUID saleId = uuid(returned, "saleId");
         UUID storeId = stableUuid("darimac-demo-store");
         String createdAt = returned.path("createdAt").asText();
-        jdbc.update("""
-            INSERT INTO returns (id, sale_id, receipt_id, refund_method, amount_cents, simulated, created_at)
+        int returnInserted = jdbc.update("""
+            INSERT INTO pos_returns (id, sale_id, receipt_id, refund_method, amount_cents, simulated, created_at)
             VALUES (?, ?, ?, ?, ?, true, ?::timestamptz)
             ON CONFLICT (id) DO NOTHING
             """, returnId, saleId, returned.path("receiptId").asText(), returned.path("method").asText("cash").toUpperCase(),
             returned.path("amountCents").asLong(), createdAt);
+        if (returnInserted == 0) return;
         JsonNode items = returned.path("items");
         if (!items.isArray() || items.isEmpty()) throw new IllegalArgumentException("Return needs at least one item");
         for (JsonNode item : items) {

@@ -13,6 +13,9 @@ db.version(1).stores({
 db.version(2).stores({
   variants: 'id, productId, &sku, &barcode, size, color, active',
 });
+db.version(3).stores({
+  sales: 'id, &receiptId, createdAt, status, storeId, terminalId',
+});
 
 const sample = [
   [

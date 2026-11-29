@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import {
   ArrowDownToLine,
@@ -85,6 +85,8 @@ function App() {
   const [discountKind, setDiscountKind] = useState('percent');
   const [taxRate, setTaxRate] = useState(10);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [saleSaving, setSaleSaving] = useState(false);
+  const saleInProgress = useRef(false);
   const [tender, setTender] = useState('cash');
   const [cashReceived, setCashReceived] = useState('');
   const [receipt, setReceipt] = useState(null);
@@ -239,12 +241,14 @@ function App() {
   };
 
   const finishSale = async () => {
-    if (!cart.length) return;
+    if (!cart.length || saleInProgress.current) return;
     if (
       tender === 'cash' &&
       Math.round((Number(cashReceived) || 0) * 100) < total
     )
       return;
+    saleInProgress.current = true;
+    setSaleSaving(true);
     let complete;
     try {
       complete = await createLocalSale({
@@ -262,6 +266,8 @@ function App() {
       });
     } catch (error) {
       setNotice(error.message);
+      saleInProgress.current = false;
+      setSaleSaving(false);
       return;
     }
     setReceipt(complete);
@@ -269,6 +275,8 @@ function App() {
     setDiscount('');
     setCashReceived('');
     setPaymentOpen(false);
+    saleInProgress.current = false;
+    setSaleSaving(false);
     await reloadCatalog();
     await refreshRecords();
     syncPending().then(refreshRecords);
@@ -844,14 +852,17 @@ function App() {
             <button
               className="checkout-button modal-charge"
               disabled={
-                tender === 'cash' &&
-                Math.round((Number(cashReceived) || 0) * 100) < total
+                saleSaving ||
+                (tender === 'cash' &&
+                  Math.round((Number(cashReceived) || 0) * 100) < total)
               }
               onClick={finishSale}
             >
               <span>
                 <Check size={17} />
-                {tender === 'cash'
+                {saleSaving
+                  ? 'Saving sale...'
+                  : tender === 'cash'
                   ? 'Complete cash sale'
                   : 'Confirm simulated card'}
               </span>
