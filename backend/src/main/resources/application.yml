@@ -1,0 +1,14 @@
+server:
+  port: ${PORT:8080}
+spring:
+  application:
+    name: darimac-offline-pos-api
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/darimac_pos}
+    username: ${DATABASE_USERNAME:postgres}
+    password: ${DATABASE_PASSWORD:postgres}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  jackson:
+    default-property-inclusion: non_null
