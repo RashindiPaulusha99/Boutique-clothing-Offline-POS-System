@@ -5,6 +5,7 @@ import { syncPending } from './sync';
 describe('sync outbox', () => {
   beforeEach(async () => {
     await db.delete();
+    await db.open();
     globalThis.fetch = vi.fn();
   });
 
@@ -12,6 +13,7 @@ describe('sync outbox', () => {
     await db.outbox.bulkAdd([
       {
         id: '00000000-0000-4000-8000-000000000002',
+        sequence: 2,
         eventType: 'RETURN',
         createdAt: '2026-11-29T10:00:02.000Z',
         status: 'pending',
@@ -19,6 +21,7 @@ describe('sync outbox', () => {
       },
       {
         id: '00000000-0000-4000-8000-000000000001',
+        sequence: 1,
         eventType: 'SALE',
         createdAt: '2026-11-29T10:00:01.000Z',
         status: 'pending',
@@ -45,6 +48,7 @@ describe('sync outbox', () => {
     await db.outbox.bulkAdd([
       {
         id: '00000000-0000-4000-8000-000000000001',
+        sequence: 1,
         eventType: 'SALE',
         createdAt: '2026-11-29T10:00:01.000Z',
         status: 'pending',
@@ -52,6 +56,7 @@ describe('sync outbox', () => {
       },
       {
         id: '00000000-0000-4000-8000-000000000002',
+        sequence: 2,
         eventType: 'RETURN',
         createdAt: '2026-11-29T10:00:02.000Z',
         status: 'pending',

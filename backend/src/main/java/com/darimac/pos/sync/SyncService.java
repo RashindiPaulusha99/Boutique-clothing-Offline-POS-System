@@ -38,7 +38,7 @@ public class SyncService {
 
         int inserted = jdbc.update("""
             INSERT INTO sync_events (id, idempotency_key, event_type, payload, status, created_at, processed_at)
-            VALUES (?, ?, ?, ?::jsonb, 'processing', ?, now())
+            VALUES (?, ?, ?, ?::jsonb, 'processing', ?::timestamptz, now())
             ON CONFLICT (idempotency_key) DO NOTHING
             """, eventId, idempotencyKey,
             eventType, payload, event.path("createdAt").asText());

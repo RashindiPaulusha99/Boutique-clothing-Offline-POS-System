@@ -9,6 +9,7 @@ yarn-error.log*
 # Java/Maven output and local dependency cache
 **/target/
 .m2/
+**/.m2-repository/
 *.class
 
 # Local environment files and secrets

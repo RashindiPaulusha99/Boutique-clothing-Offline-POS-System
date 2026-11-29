@@ -5,6 +5,7 @@ import { createLocalReturn, createLocalSale } from './transactions';
 describe('durable local POS transactions', () => {
   beforeEach(async () => {
     await db.delete();
+    await db.open();
     await seedCatalog();
   });
 
@@ -33,7 +34,7 @@ describe('durable local POS transactions', () => {
       terminalId: 'TERM-TEST',
       storeId: 'darimac-demo-store',
     });
-    expect(sale.receiptId).toMatch(/^DM-\d{6}-[0-9a-f-]{36}-\d{5}$/);
+    expect(sale.receiptId).toMatch(/^POS-\d{6}-TERM-TEST-\d{5}$/);
     expect((await db.variants.get(variant.id)).stock).toBe(11);
     expect(
       (await db.movements.where('saleId').equals(sale.id).first()).quantity,

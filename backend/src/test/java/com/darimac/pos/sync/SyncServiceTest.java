@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -40,7 +41,8 @@ class SyncServiceTest {
 
         assertFalse(service.process(eventId, saleEvent(eventId)));
         verify(jdbc).update(contains("inventory_reconciliation"), any(Object[].class));
-        verify(jdbc).update(contains("inventory_balances"), any(Object[].class));
+        // The first write creates the opening balance; the second applies this sale movement.
+        verify(jdbc, times(2)).update(contains("inventory_balances"), any(Object[].class));
     }
 
     private com.fasterxml.jackson.databind.JsonNode saleEvent(UUID eventId) throws Exception {
