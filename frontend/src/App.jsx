@@ -309,7 +309,7 @@ function App() {
             <ShoppingBag size={19} />
           </span>
           <span>
-            DARIMAC<span className="brand-sub">RETAIL SYSTEM</span>
+            BOUTIQUE<span className="brand-sub">RETAIL POS</span>
           </span>
         </Link>
         <div className="nav-label">WORKSPACE</div>
@@ -337,9 +337,9 @@ function App() {
         </NavLink>
         <div className="sidebar-bottom">
           <div className="store-card">
-            <div className="store-icon">D</div>
+            <div className="store-icon">B</div>
             <div>
-              <strong>Darimac Boutique</strong>
+              <strong>Boutique Store</strong>
               <span>Colombo · Main store</span>
             </div>
             <ChevronDown size={15} />
@@ -1135,8 +1135,8 @@ function ReceiptView({ receipt }) {
   return (
     <div className="receipt-paper">
       <div className="receipt-brand">
-        <div className="receipt-logo">D</div>
-        <strong>DARIMAC BOUTIQUE</strong>
+        <div className="receipt-logo">B</div>
+        <strong>BOUTIQUE STORE</strong>
         <span>Colombo · Main store</span>
       </div>
       <div className="receipt-rule" />

@@ -9,8 +9,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
       manifest: {
-        name: 'Darimac Offline POS',
-        short_name: 'Darimac POS',
+        name: 'Boutique Store Offline POS',
+        short_name: 'Boutique POS',
         description: 'Offline-first clothing store point of sale',
         theme_color: '#f8f8fb',
         background_color: '#f8f8fb',

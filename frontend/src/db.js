@@ -144,7 +144,7 @@ export function seedCatalog() {
         id: productId,
         name,
         category,
-        description: `${name} from the Darimac everyday collection`,
+        description: `${name} from the everyday collection`,
         active: true,
       });
       options.forEach(([color, size, price, stock], index) => {
