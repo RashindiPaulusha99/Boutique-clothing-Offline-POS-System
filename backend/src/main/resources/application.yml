@@ -4,9 +4,9 @@ spring:
   application:
     name: darimac-offline-pos-api
   datasource:
-    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/darimac_pos}
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5433/darimac_pos}
     username: ${DATABASE_USERNAME:postgres}
-    password: ${DATABASE_PASSWORD:postgres}
+    password: ${DATABASE_PASSWORD:1234}
   flyway:
     enabled: true
     locations: classpath:db/migration
