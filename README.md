@@ -1,0 +1,82 @@
+# Darimac Offline POS
+
+An offline-first point of sale MVP for a clothing store. The repository is split into independent `frontend` and `backend` folders so both can stay in the same Git repository and be committed in small steps.
+
+## What's here
+
+- React + JavaScript + Vite cashier app, using a Vuexy-inspired admin shell, Tailwind utilities, and the copied Vuexy Feather icon assets.
+- Dexie/IndexedDB catalog, cart checkout, cash and simulated-card tender, receipts, local inventory, partial returns, and durable sync outbox.
+- Java 17 / Spring Boot API, PostgreSQL/Flyway schema, demo catalog, idempotent sale/return/adjustment ingestion, and a negative-stock reconciliation ledger.
+- PWA shell caching and a daily encrypted PostgreSQL dump workflow (requires repository secrets).
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the data model, offline design, cost assumptions, and current limitations. The dated plan and future commit sequence are in [PLAN.md](PLAN.md).
+
+## Run locally
+
+Requirements: Node.js 20+, Java 17+, Maven 3.9+, and PostgreSQL 16+ (or Docker Compose).
+
+1. Start PostgreSQL from the repository root:
+
+   ```sh
+   docker compose up -d postgres
+   ```
+
+2. Run the API. Flyway creates the schema and seeds the demo catalog on first startup:
+
+   ```sh
+   cd backend
+   mvn spring-boot:run
+   ```
+
+   Default local connection: `jdbc:postgresql://localhost:5432/darimac_pos`, user/password `postgres`/`postgres`. Override with `DATABASE_URL`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD`. `DATABASE_URL` must be a JDBC URL for the API.
+
+3. In a second terminal, start the frontend:
+
+   ```sh
+   cd frontend
+   npm install
+   copy .env.example .env.local   # PowerShell: Copy-Item .env.example .env.local
+   npm run dev
+   ```
+
+   Open `http://localhost:5173`. Set `VITE_API_BASE_URL` in `.env.local` if the API uses another address. Local sales work if the API is down; queued events sync when `/api/health` becomes reachable.
+
+4. For the installed offline experience, build and serve the PWA over localhost or HTTPS:
+
+   ```sh
+   npm run build
+   npm run preview
+   ```
+
+   Load once while connected, then use the browser's offline mode and reload. The development server does not exercise the built service worker.
+
+5. Run the automated checks after installing dependencies:
+
+   ```sh
+   cd frontend && npm test
+   cd ../backend && mvn test
+   ```
+
+   Frontend unit tests cover pricing, local sale persistence/rollback, partial returns, and ordered retry behavior. Backend unit tests cover idempotent retries and the negative-stock reconciliation write.
+
+## Demo workflow
+
+- Search for an item or type an exact SKU/barcode and press Enter; choose a category or product card as needed.
+- Adjust quantities and discount/tax, choose cash or simulated card, then complete checkout. Cash requires enough received amount and shows change.
+- Open **Sales & returns** to search, view/print a receipt, or enter full/partial return quantities. Refund confirmation is simulated.
+- Open **Inventory** to adjust a stock count. Sales, returns, and adjustments are stored in the local outbox and pushed in chronological order.
+- The sync badge checks the API health endpoint rather than relying only on the browser online event. The refresh icon retries unsynced events.
+
+The first app load must download the app shell. Thereafter the installed PWA can reload offline. The API has no cloud catalog pull yet; both demo catalog seed sets are kept in sync in the client and migration.
+
+## Database backup workflow
+
+`.github/workflows/daily-db-backup.yml` runs daily and can also be started manually. Configure `BACKUP_DATABASE_URL` and `BACKUP_AGE_RECIPIENT` in repository Actions secrets. The job encrypts each dump before storing a 30-day artifact. Keep the corresponding private age key offline and test a restore to a separate database. On a public repository, anyone with artifact access sees only encrypted backup bytes.
+
+## Important limitations
+
+- The API endpoints are open for the fictional-data demo. Do not connect real store/customer data until terminal authentication, authorization, and audit controls are added.
+- Card tender and refunds are simulations; no financial provider is connected.
+- Negative stock is accepted to preserve paid receipts, then flagged for manager reconciliation.
+- Cloud catalog/stock download, reconciliation UI, BOGO authoring, loyalty flows, production auth, end-to-end coverage, and public deployment remain follow-up work.
+- Free hosting is for assessment demos only. The proposed paid first-store estimate and its limits are documented in the architecture file; no deployment or reliability SLA is claimed.

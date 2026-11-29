@@ -1,0 +1,94 @@
+# Offline POS delivery plan
+
+This plan follows the project brief supplied by the user. Requirements inside the PDF/pasted brief describe the product; they do not authorize external publication or contacting the company. Keep frontend and backend in this repository as separate folders and use small commits so the implementation can be reviewed incrementally.
+
+## Repository layout
+
+```text
+frontend/   React + JavaScript + Vite + Tailwind + Dexie + PWA
+backend/    Java 17 + Spring Boot + Spring Security + Flyway + PostgreSQL
+```
+
+The current workspace began with an empty `README.md`. The Vuexy source is a separate template folder; its Feather icon assets are copied into `frontend/src/assets/feather`. Its source remains unchanged.
+
+## Commit sequence
+
+Each step should be committed independently once its acceptance check is met. No commits have been created automatically in this workspace.
+
+### 1. `chore: scaffold split frontend and backend`
+
+- Set up the Vite React JavaScript app, Tailwind, PWA plugin, Java/Spring Boot Maven project, Docker Compose PostgreSQL, environment examples, and repository instructions.
+- Keep configuration in `frontend/` and `backend/`.
+
+**Current state:** scaffold files exist; dependency installation/build verification still needs to pass.
+
+### 2. `feat: add local apparel catalog and inventory store`
+
+- Add Dexie stores for products, variants, sales, sale lines, movements, returns, and sync outbox.
+- Seed realistic sizes/colors with stable SKU, barcode, and UUID values; keep the frontend seed in sync with the Flyway seed.
+- Build inventory search and stock adjustments as immutable movements.
+
+**Current state:** local catalog and quantity adjustment UI are implemented; verify starter IDs and uniqueness against the migration.
+
+### 3. `feat: build POS cart and offline checkout`
+
+- Search by product, SKU, or barcode; add/adjust/remove cart lines.
+- Apply percentage/fixed discount and configurable tax in integer cents.
+- Persist receipt, sale lines, stock movements, and outbox event atomically before success; support cash change and explicitly simulated card tender.
+- Add receipt display and print styling.
+
+**Current state:** core flow is implemented; automated pricing and transaction checks remain.
+
+### 4. `feat: add offline receipt lookup and returns`
+
+- Search past locally stored receipts, show/print historical receipts, and process full/partial item returns.
+- Enforce return quantity against sold quantities, restore local stock once, and queue a simulated refund event.
+
+**Current state:** partial-return writes and local receipt printing are implemented; test repeated/partial return edge cases and receipt actions.
+
+### 5. `feat: add PostgreSQL schema and Spring sync API`
+
+- Add normalized, store-aware tables and seeded catalog using Flyway.
+- Process sale, return, and inventory adjustment events inside server transactions.
+- Use a unique idempotency key, append-only stock ledger, and reconciliation flags for negative stock.
+
+**Current state:** migration and API implementation exist; database-backed behavior is unverified until the backend builds and runs against PostgreSQL.
+
+### 6. `feat: support offline app shell and retry-safe sync`
+
+- Cache the installed PWA shell for offline reload.
+- Probe API health, show API-connected state and pending count, send events chronologically, and retry with exponential backoff.
+- Preserve IDs across lost responses so retries cannot duplicate receipts or inventory movements.
+
+**Current state:** PWA and client outbox flow exist; run production-build offline checks and sync fault scenarios.
+
+### 7. `test: cover offline sales, sync, returns, and pricing`
+
+- Add frontend unit/component coverage for discount/tax, durable local cash checkout, stock updates, receipt IDs, partial/full returns, and retry behavior.
+- Add backend tests for event idempotency, transaction rollback, and two-terminal oversell reconciliation.
+- Add a browser test for installed/offline reload and receipt printing if the browser tooling is available.
+
+**Current state:** focused unit tests are written for frontend pricing, sale persistence/rollback, partial returns, ordered retries, backend idempotency, and negative-stock reconciliation. They have not run yet; browser-level offline/printing coverage remains.
+
+### 8. `docs: document architecture, costs, and operations`
+
+- Maintain `ARCHITECTURE.md` with the Mermaid system map, local/cloud choices, schema, conflict policy, cashier UX, future stores/BOGO/loyalty, and dated cost sources.
+- Keep README setup, demo workflow, backup setup/restore, limitations, and production safeguards accurate.
+
+**Current state:** both documents exist; update after test/deployment results.
+
+### 9. `deploy: prepare public demo configuration`
+
+- Configure public static frontend and Java API/database hosting only after build validation.
+- Deploy only when hosting credentials and database access are available; configure allowed origins, secrets, backup key, migrations, and demo credentials.
+- Add public URLs only after confirming they are live. Never claim deployment or successful tests without evidence.
+
+**Current state:** deployment is not configured or performed.
+
+## Product decisions to keep
+
+- A completed offline sale is never dropped because the cloud stock count becomes negative.
+- Stock changes are ledger events. Do not replace a cloud balance with a stale terminal snapshot.
+- Browser online/offline events are hints; a backend health request determines whether sync can proceed.
+- Card tender and card refunds remain simulations until a payment provider is integrated.
+- Keep store identity and promotion/customer extension points in the schema from the beginning, while deferring their manager interfaces until core checkout is verified.

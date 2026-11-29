@@ -1,0 +1,111 @@
+# Offline POS Architecture
+
+**Status:** MVP architecture for the current implementation. This is an interview/demo build, not yet a production payment or inventory service. Checked pricing on **29 November 2026**; recheck before deployment.
+
+## 1. Stack and offline synchronization
+
+### Stack choices
+
+- **Frontend:** React 18, JavaScript, Vite, React Router, Tailwind CSS, and the Vuexy React template's Feather icon font. The source template is at `F:\Ceyentra Projects\vuexy-admin-v9.4.2\react-version\vite-bootstrap5(deprecated)\full-version`; only its Feather assets were copied into this repository. Its dashboard screens and legacy dependency tree are not copied.
+- **Local transactional store:** Dexie.js over IndexedDB. Catalog, variants, local stock, sales, sale lines, returns, stock movements, and an outbox survive refresh and offline restarts. A sale is committed in one IndexedDB read/write transaction before the UI shows success.
+- **Backend:** Java 17, Spring Boot 3.5.16, Spring JDBC, Spring Security, Flyway, and PostgreSQL. Spring Boot 3.5.16 supports Java 17 according to the [official system requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html). The API applies each accepted event in a database transaction.
+- **Cloud database:** PostgreSQL is relational and supports foreign keys, unique constraints, transactional idempotency, and the inventory ledger. The migration creates the shared catalog, two-terminal-ready store model, sales, returns, payments, ledger, promotions, customers, loyalty transactions, and sync events.
+- **App shell:** Vite PWA / Workbox caches the built shell and assets. The app must be installed/loaded once while online and must have its catalog seeded before it can serve a cashier offline.
+
+### Data and event flow
+
+```mermaid
+flowchart LR
+  Cashier[Cashier / scanner] --> React[React POS]
+  React --> Local[(IndexedDB via Dexie)]
+  Local --> Sale[Atomic sale / return / adjustment]
+  Sale --> Ledger[Local inventory movements]
+  Sale --> Queue[Durable ordered outbox]
+  Queue --> Probe[API health check]
+  Probe -->|reachable| API[Spring Boot sync API]
+  Probe -->|unreachable| Local
+  API --> Tx[PostgreSQL transaction]
+  Tx --> Idem[Unique idempotency key]
+  Tx --> CloudLedger[Inventory ledger and balance]
+  Tx --> Receipt[Sales / returns / payments]
+  CloudLedger --> Conflict[Negative balance reconciliation flag]
+```
+
+### Offline queue, refresh safety, and duplicates
+
+Each event receives a UUID on the terminal. A sale also receives a UUID transaction ID, receipt ID, terminal ID, terminal-local sequence number, timestamp, immutable price/tax/discount snapshot, and payment record before checkout succeeds. Receipt IDs include the terminal suffix to avoid collisions between terminal-local counters.
+
+The outbox is written in the same IndexedDB transaction as its sale/return/adjustment and stock movement. The UI's sync badge uses a real `/api/health` request with a timeout; `navigator.onLine` alone does not count as API availability. Pending events are sent oldest first (timestamp, then UUID for a stable tie-break). A timed-out request keeps the same idempotency UUID on retry and uses exponential backoff. The API inserts a unique idempotency row and the business records in one PostgreSQL transaction. If a response is lost after commit, retry returns the existing result instead of creating another receipt or movement.
+
+The current client stores event states (`pending`, `processing`, `failed`, `synced`) and an error message/next-attempt time. The sync UI exposes pending count and a manual retry button. The server event row records `processing`/`synced` inside the business transaction; a failed transaction rolls back the row so the same key can be retried.
+
+### Offline stock conflict
+
+Each terminal decrements its own IndexedDB copy immediately. If two disconnected terminals each sell the final unit, each paid sale and receipt remains valid. On sync the server applies both negative ledger movements; it does not reject the second sale. The resulting balance can be `-1`, and a reconciliation row flags that store/variant for a manager to investigate. A later physical count or audited stock adjustment resolves it. Inventory movements are append-only; a balance is a cached total and is never silently overwritten by a stale terminal snapshot.
+
+### Payments
+
+Cash sales are recorded locally with amount received and change. Card is explicitly a **simulated tender** in the MVP and can be recorded offline; it does not authorize a card or move money. A real card-terminal flow must require an online provider response before marking a card payment paid. Refunds are also simulated; no bank/card refund is submitted.
+
+## 2. Apparel and POS schema
+
+`backend/src/main/resources/db/migration/V1__baseline_schema.sql` defines the initial PostgreSQL schema and demo catalog.
+
+| Area | Tables and relationships |
+|---|---|
+| Shared catalog | `products` 1-to-many `product_variants`; each variant has unique SKU and barcode, size, color, price, currency, and active flag. |
+| Store setup | `stores` 1-to-many `pos_terminals`; catalog is shared while inventory is keyed by `(store_id, variant_id)`. |
+| Stock | `inventory_balances` is a queryable cached balance. `inventory_movements` is the source ledger for opening stock, sale, return, and adjustment changes. `inventory_reconciliation` records negative-stock exceptions. |
+| Checkout | `sales` has a unique receipt per store and a unique terminal sequence. `sale_items` snapshots SKU, product name, size/color, unit price, quantity, discounts, tax, and any applied promotion. `payments` is one-to-one with a sale. |
+| Refunds | `pos_returns` references the original sale; `return_items` references both the return and original sale item, with quantity and amount. The API locks the sold line while checking aggregate returned quantity. |
+| Growth | `promotions.rule_config` stores rule data (for example BOGO eligibility and reward); applied promotion IDs and discount amounts are retained on sale lines. `customers` and idempotent `loyalty_transactions` provide an extension point for points earn/redeem. |
+| Sync | `sync_events.idempotency_key` is unique and stores the original event payload and status. |
+
+UUID IDs are generated on the terminal for sale/return/event records. Seeded catalog and store IDs are deterministic so the demo client and backend share identities. Money is integer cents; the demo defaults to USD and 10% tax on the discounted subtotal, rounded to the nearest cent. Tax rate is editable at checkout. Production tax inclusion, jurisdiction rules, currencies, and receipt numbering require store-specific configuration.
+
+## 3. Deployment and monthly cost estimate
+
+### Small demo / first store target
+
+One store, two terminals, 4,000 variants, low traffic, and no product images or large file uploads. The proposed starter configuration uses Render static hosting for the frontend, a small always-on Render Java service, Render Postgres, and a daily encrypted `pg_dump` artifact from GitHub Actions. The app's static payload and 4,000-row catalog are expected to fit the included bandwidth/storage quotas; verify actual usage after deployment.
+
+| Line item | Monthly estimate (USD) | Assumption |
+|---|---:|---|
+| Frontend static hosting | $0 | Render static site; no paid domain or CDN add-on. |
+| Spring Boot backend | $7 | Render's smallest paid compute listed at $7/month; 512 MB RAM. The Java heap must be capped and observed. |
+| PostgreSQL | $6 | Render's smallest paid Postgres tier; 256 MB RAM. Paid Postgres has point-in-time recovery. |
+| Bandwidth | $0 included | Keep within the selected workspace's 5 GB monthly included amount; overages are not included in this estimate. |
+| Daily logical backup | $0 within quota | GitHub Actions scheduled `pg_dump`, encrypted to an offline `age` public key and retained 30 days as an artifact. GitHub Free includes 500 MB artifact storage; usage/retention above the quota may cost extra. |
+| **Estimated total** | **$13/month** | Before tax, domain, backup overages, and any scaling. |
+
+Prices and plan limitations are based on [Render's pricing page](https://render.com/pricing), [Render's Postgres backup documentation](https://render.com/docs/postgresql-backups), and [GitHub Actions usage limits](https://docs.github.com/en/actions/reference/limits). The Render free Postgres tier is unsuitable for store data: it expires after 30 days and has no backup/recovery capability ([Render free service limits](https://render.com/docs/free)). GitHub artifact backups must remain encrypted because this repository may be public; keep the `age` private key offline and add the database URL and recipient public key as repository secrets.
+
+This estimate fits $0–$25 for a small demo/first-store setup, but it does **not** mean guaranteed high availability. The $7 API is a single instance, the small DB is resource constrained, and the included database recovery window is limited. Monitor memory, restore backups, and raise capacity as usage grows. Current configuration is not deployed; prices are estimates, not an invoice.
+
+For an alternate Supabase setup, the Free plan currently has 500 MB database and 5 GB egress, can pause after one week of inactivity, and does not include automatic backups; Supabase Pro starts at $25/month and includes daily backups for seven days ([Supabase pricing](https://supabase.com/pricing), [backup policy](https://supabase.com/docs/guides/platform/backups)). Running the Java service in addition to Pro would push a managed production setup over the $25 target. Do not present a free sleeping database or one-instance API as a reliability guarantee.
+
+### Backup and recovery
+
+`.github/workflows/daily-db-backup.yml` runs daily at 02:17 UTC and supports manual dispatch. Set `BACKUP_DATABASE_URL` and `BACKUP_AGE_RECIPIENT` in repository Actions secrets. The restore operator downloads the encrypted artifact, decrypts it with the offline private key, and restores with `pg_restore`. Test restore to a separate database before relying on the process. Artifacts expire after 30 days; longer retention needs separate encrypted object storage and a revised cost estimate.
+
+## 4. Cashier experience and growth
+
+### Checkout speed and error prevention
+
+1. Barcode/SKU input stays in a single focused search field. Enter adds an exact SKU/barcode match directly; product cards are also one click. The cart, amount due, tax, and charge action stay on the same screen.
+2. Variant color/size/SKU and available quantity are shown together, while totals recalculate from integer cents. Cash cannot complete below amount due, change is shown before confirmation, and any card flow is labeled simulated.
+
+These choices reduce page changes and keep the commonly used decisions visible; the under-10-second target still needs an in-store timing run with the actual scanner and cashier.
+
+### Second store, BOGO, and loyalty
+
+The catalog is already separate from stock. Adding a store is a new `stores` and terminal record plus balances/movements keyed to that store; product variants stay shared. BOGO belongs in the promotion evaluator and `rule_config`, not in JSX. Checkout records the exact applied promotion and discount on each sale line so later edits to a rule do not rewrite past receipts.
+
+Loyalty can add a customer lookup/selection and append earn/redeem entries to `loyalty_transactions`, keyed by sale and an idempotency UUID. While offline, terminals should queue proposed point changes, show them as pending, and avoid spending the same cloud balance independently across terminals. On sync, the server serializes point redemption against the current balance and flags a conflict for staff; a paid sale remains intact even if points require adjustment.
+
+## Current implementation gaps
+
+- The API is currently open for demo sync; add terminal enrollment/authentication and role checks before using real customer or sales data.
+- The backend accepts sales, returns, and stock adjustments. There is not yet a cloud catalog/stock pull endpoint or manager reconciliation UI.
+- Receipt/history, partial local returns, inventory adjustments, PWA shell, and API idempotency are implemented as an MVP. Focused frontend and backend unit tests are written, but they have not run in this environment; browser-level offline/reload/printing tests and deployment are still pending.
+- No external card provider, real refund processor, customer loyalty workflow, BOGO authoring UI, multi-store management UI, or production backup restore drill is configured.
