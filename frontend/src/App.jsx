@@ -1,0 +1,1197 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import {
+  ArrowDownToLine,
+  ArrowLeftRight,
+  Barcode,
+  Check,
+  ChevronDown,
+  CircleDollarSign,
+  Clock3,
+  CreditCard,
+  History,
+  LayoutDashboard,
+  Minus,
+  Plus,
+  Printer,
+  RefreshCw,
+  Search,
+  Shirt,
+  ShoppingBag,
+  ShoppingCart,
+  Trash2,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { db, makeId, seedCatalog } from './db';
+import { checkServerConnection, enqueue, syncPending } from './sync';
+import { calculateTotals } from './pricing';
+import { createLocalReturn, createLocalSale } from './transactions';
+
+const CURRENCY = import.meta.env.VITE_CURRENCY || 'USD';
+const money = (cents) =>
+  new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: CURRENCY,
+  }).format((cents || 0) / 100);
+const terminalId =
+  localStorage.getItem('darimac-terminal-id') ||
+  (() => {
+    const id = crypto.randomUUID();
+    localStorage.setItem('darimac-terminal-id', id);
+    return id;
+  })();
+
+function useCatalog() {
+  const [items, setItems] = useState([]);
+  const reload = useCallback(async () => {
+    await seedCatalog();
+    const [products, variants] = await Promise.all([
+      db.products.toArray(),
+      db.variants.toArray(),
+    ]);
+    setItems(
+      variants.map((v) => ({
+        ...v,
+        product: products.find((p) => p.id === v.productId),
+      })),
+    );
+  }, []);
+  useEffect(() => {
+    reload();
+  }, [reload]);
+  return [items, reload];
+}
+
+function App() {
+  const location = useLocation();
+  const [online, setOnline] = useState(navigator.onLine);
+  const [apiAvailable, setApiAvailable] = useState(false);
+  const [pending, setPending] = useState(0);
+  const [catalog, reloadCatalog] = useCatalog();
+  const [sales, setSales] = useState([]);
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('All items');
+  const [cart, setCart] = useState([]);
+  const [discount, setDiscount] = useState('');
+  const [discountKind, setDiscountKind] = useState('percent');
+  const [taxRate, setTaxRate] = useState(10);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [tender, setTender] = useState('cash');
+  const [cashReceived, setCashReceived] = useState('');
+  const [receipt, setReceipt] = useState(null);
+  const [receiptSearch, setReceiptSearch] = useState('');
+  const [returnReceipt, setReturnReceipt] = useState(null);
+  const [returnQty, setReturnQty] = useState({});
+  const [notice, setNotice] = useState('');
+  const [section, setSection] = useState('');
+
+  const refreshRecords = useCallback(async () => {
+    const [events, savedSales] = await Promise.all([
+      db.outbox.toArray(),
+      db.sales.orderBy('createdAt').reverse().toArray(),
+    ]);
+    setPending(events.filter((e) => e.status !== 'synced').length);
+    setSales(savedSales);
+  }, []);
+
+  useEffect(() => {
+    const probeAndSync = async () => {
+      const available = await checkServerConnection();
+      setApiAvailable(available);
+      if (available) await syncPending();
+      await refreshRecords();
+    };
+    const onlineHandler = () => {
+      setOnline(true);
+      probeAndSync();
+    };
+    const offlineHandler = () => setOnline(false);
+    window.addEventListener('online', onlineHandler);
+    window.addEventListener('offline', offlineHandler);
+    refreshRecords();
+    probeAndSync();
+    const timer = setInterval(probeAndSync, 8000);
+    return () => {
+      window.removeEventListener('online', onlineHandler);
+      window.removeEventListener('offline', offlineHandler);
+      clearInterval(timer);
+    };
+  }, [refreshRecords]);
+
+  useEffect(() => {
+    if (location.pathname === '/inventory') setSection('Inventory');
+    else if (location.pathname === '/receipts') setSection('Receipts');
+    else setSection('');
+  }, [location.pathname]);
+
+  const categories = useMemo(
+    () => [
+      'All items',
+      ...new Set(catalog.map((i) => i.product?.category).filter(Boolean)),
+    ],
+    [catalog],
+  );
+  const filtered = useMemo(() => {
+    const text = query.trim().toLowerCase();
+    return catalog.filter(
+      (item) =>
+        item.active &&
+        (category === 'All items' || item.product?.category === category) &&
+        (!text ||
+          `${item.product?.name} ${item.sku} ${item.barcode} ${item.color} ${item.size}`
+            .toLowerCase()
+            .includes(text)),
+    );
+  }, [catalog, category, query]);
+  const { subtotal, discountCents, taxCents, total } = calculateTotals(
+    cart,
+    discount,
+    discountKind,
+    taxRate,
+  );
+  const insufficientStock = cart.some(
+    (line) =>
+      (catalog.find((item) => item.id === line.variantId)?.stock ??
+        line.stock) < line.quantity,
+  );
+  const changeCents = Math.max(
+    0,
+    Math.round((Number(cashReceived) || 0) * 100) - total,
+  );
+
+  const addItem = (item) => {
+    setCart((current) => {
+      const found = current.find((line) => line.variantId === item.id);
+      if (found)
+        return current.map((line) =>
+          line.variantId === item.id
+            ? { ...line, quantity: line.quantity + 1 }
+            : line,
+        );
+      return [
+        ...current,
+        {
+          variantId: item.id,
+          productId: item.productId,
+          name: item.product.name,
+          sku: item.sku,
+          color: item.color,
+          size: item.size,
+          priceCents: item.priceCents,
+          quantity: 1,
+          stock: item.stock,
+        },
+      ];
+    });
+  };
+
+  const handleBarcode = (event) => {
+    if (event.key !== 'Enter') return;
+    const found = catalog.find(
+      (item) =>
+        item.sku.toLowerCase() === query.trim().toLowerCase() ||
+        item.barcode === query.trim(),
+    );
+    if (found) {
+      addItem(found);
+      setQuery('');
+      setNotice(`${found.product.name} added to cart`);
+    }
+  };
+
+  const finishSale = async () => {
+    if (!cart.length) return;
+    if (
+      tender === 'cash' &&
+      Math.round((Number(cashReceived) || 0) * 100) < total
+    )
+      return;
+    let complete;
+    try {
+      complete = await createLocalSale({
+        cart,
+        subtotal,
+        discountCents,
+        taxCents,
+        total,
+        taxRate,
+        tender,
+        cashReceived,
+        terminalId,
+        storeId: 'darimac-demo-store',
+        currency: CURRENCY,
+      });
+    } catch (error) {
+      setNotice(error.message);
+      return;
+    }
+    setReceipt(complete);
+    setCart([]);
+    setDiscount('');
+    setCashReceived('');
+    setPaymentOpen(false);
+    await reloadCatalog();
+    await refreshRecords();
+    syncPending().then(refreshRecords);
+  };
+
+  const openReturn = async (sale) => {
+    const items = await db.saleItems.where('saleId').equals(sale.id).toArray();
+    const previouslyReturned = await db.returns
+      .where('receiptId')
+      .equals(sale.receiptId)
+      .toArray();
+    const returned = previouslyReturned
+      .flatMap((r) => r.items || [])
+      .reduce(
+        (map, item) => ({
+          ...map,
+          [item.saleItemId]: (map[item.saleItemId] || 0) + item.quantity,
+        }),
+        {},
+      );
+    setReturnQty(
+      Object.fromEntries(
+        items.map((item) => [
+          item.id,
+          Math.max(0, item.quantity - (returned[item.id] || 0)),
+        ]),
+      ),
+    );
+    setReturnReceipt({ ...sale, items, returned });
+  };
+
+  const openReceipt = async (sale) => {
+    const items = await db.saleItems.where('saleId').equals(sale.id).toArray();
+    setReceipt({ ...sale, items });
+  };
+
+  const completeReturn = async () => {
+    if (!returnReceipt) return;
+    const requestedItems = returnReceipt.items
+      .filter((item) => Number(returnQty[item.id]) > 0)
+      .map((item) => ({
+        saleItemId: item.id,
+        quantity: Number(returnQty[item.id]),
+      }));
+    if (!requestedItems.length) return;
+    let record;
+    try {
+      record = await createLocalReturn({
+        sale: returnReceipt,
+        requestedItems,
+        terminalId,
+      });
+    } catch (error) {
+      setNotice(error.message);
+      return;
+    }
+    setReturnReceipt(null);
+    await reloadCatalog();
+    await refreshRecords();
+    syncPending().then(refreshRecords);
+    setNotice(`Refund recorded · ${money(record.amountCents)}`);
+  };
+
+  const matchingSales = sales.filter(
+    (sale) =>
+      !receiptSearch ||
+      sale.receiptId.toLowerCase().includes(receiptSearch.toLowerCase()),
+  );
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <Link to="/" className="brand">
+          <span className="brand-mark">
+            <ShoppingBag size={19} />
+          </span>
+          <span>
+            DARIMAC<span className="brand-sub">RETAIL SYSTEM</span>
+          </span>
+        </Link>
+        <div className="nav-label">WORKSPACE</div>
+        <NavLink
+          to="/"
+          end
+          className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+        >
+          <LayoutDashboard size={18} />
+          Point of sale
+        </NavLink>
+        <NavLink
+          to="/inventory"
+          className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+        >
+          <Shirt size={18} />
+          Inventory
+        </NavLink>
+        <NavLink
+          to="/receipts"
+          className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+        >
+          <History size={18} />
+          Sales & returns
+        </NavLink>
+        <div className="sidebar-bottom">
+          <div className="store-card">
+            <div className="store-icon">D</div>
+            <div>
+              <strong>Darimac Boutique</strong>
+              <span>Colombo · Main store</span>
+            </div>
+            <ChevronDown size={15} />
+          </div>
+          <div className="terminal-caption">
+            <span className="green-dot" /> Terminal{' '}
+            {terminalId.slice(0, 8).toUpperCase()}
+          </div>
+        </div>
+      </aside>
+      <main className="main-area">
+        <header className="topbar">
+          <div className="breadcrumb">
+            <span>Workspace</span>
+            <span>/</span>
+            <strong>{section || 'Point of sale'}</strong>
+          </div>
+          <div className="top-actions">
+            <div
+              className={`sync-badge ${
+                online && apiAvailable ? 'online' : 'offline'
+              }`}
+            >
+              {online && apiAvailable ? (
+                <Wifi size={15} />
+              ) : (
+                <WifiOff size={15} />
+              )}
+              <span>{online && apiAvailable ? 'Online' : 'Offline'}</span>
+              <i />
+              {pending} pending
+            </div>
+            <button
+              className="icon-button"
+              title="Retry sync now"
+              onClick={async () => {
+                await db.outbox.toCollection().modify((event) => {
+                  if (event.status !== 'synced') {
+                    event.nextAttemptAt = 0;
+                    event.status = 'pending';
+                  }
+                });
+                syncPending().then(refreshRecords);
+              }}
+            >
+              <RefreshCw size={17} />
+            </button>
+            <div className="avatar">A</div>
+          </div>
+        </header>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <>
+                <div className="page-heading">
+                  <div>
+                    <div className="eyebrow">STORE OPERATIONS</div>
+                    <h1>Point of sale</h1>
+                    <p>Quick checkout, even when the internet is away.</p>
+                  </div>
+                  <div className="today-pill">
+                    <Clock3 size={15} />
+                    {new Intl.DateTimeFormat('en-US', {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                    }).format(new Date())}
+                  </div>
+                </div>
+                <div className="pos-layout">
+                  <section className="catalog-panel panel">
+                    <div className="catalog-top">
+                      <div>
+                        <h2>
+                          Products{' '}
+                          <span className="count-pill">{filtered.length}</span>
+                        </h2>
+                        <p>Scan a barcode or find an item</p>
+                      </div>
+                      <div className="search-box">
+                        <Search size={17} />
+                        <input
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                          onKeyDown={handleBarcode}
+                          placeholder="Search or scan SKU / barcode"
+                          autoFocus
+                        />
+                        <kbd>↵</kbd>
+                      </div>
+                    </div>
+                    <div className="category-row">
+                      {categories.map((c) => (
+                        <button
+                          key={c}
+                          onClick={() => setCategory(c)}
+                          className={`category-chip ${
+                            category === c ? 'selected' : ''
+                          }`}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="product-grid">
+                      {filtered.map((item) => (
+                        <button
+                          className="product-card"
+                          key={item.id}
+                          onClick={() => addItem(item)}
+                        >
+                          <div
+                            className={`product-art art-${item.product?.category?.toLowerCase()}`}
+                          >
+                            <span>
+                              {item.product?.name
+                                .split(' ')
+                                .map((w) => w[0])
+                                .join('')
+                                .slice(0, 2)}
+                            </span>
+                            <div className="art-tag">
+                              {item.product?.category}
+                            </div>
+                            <div className="art-dot" />
+                          </div>
+                          <div className="product-details">
+                            <strong>{item.product?.name}</strong>
+                            <span>
+                              {item.color} · {item.size}
+                            </span>
+                            <div className="product-foot">
+                              <b>{money(item.priceCents)}</b>
+                              <span
+                                className={
+                                  item.stock < 3 ? 'stock-low' : 'stock-good'
+                                }
+                              >
+                                {item.stock} in stock
+                              </span>
+                            </div>
+                          </div>
+                          <span className="add-product">
+                            <Plus size={15} />
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    {filtered.length === 0 && (
+                      <div className="empty-state">
+                        <Search size={24} />
+                        <strong>No matching variants</strong>
+                        <span>Try another product name, SKU, or barcode.</span>
+                      </div>
+                    )}
+                  </section>
+                  <section className="cart-panel panel">
+                    <div className="cart-heading">
+                      <div>
+                        <div className="cart-title">
+                          <h2>Current sale</h2>
+                          <span className="count-pill">
+                            {cart.reduce((s, i) => s + i.quantity, 0)} items
+                          </span>
+                        </div>
+                        <p>Receipt created after checkout</p>
+                      </div>
+                      <button
+                        className="icon-button small"
+                        title="Clear cart"
+                        disabled={!cart.length}
+                        onClick={() => setCart([])}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                    {cart.length ? (
+                      <div className="cart-lines">
+                        {cart.map((line) => (
+                          <div className="cart-line" key={line.variantId}>
+                            <div className="line-thumb">
+                              {line.name.slice(0, 1)}
+                            </div>
+                            <div className="line-info">
+                              <strong>{line.name}</strong>
+                              <span>
+                                {line.color} / {line.size} · {line.sku}
+                              </span>
+                              <b>{money(line.priceCents * line.quantity)}</b>
+                            </div>
+                            <div className="quantity-control">
+                              <button
+                                onClick={() =>
+                                  setCart((c) =>
+                                    c.map((i) =>
+                                      i.variantId === line.variantId
+                                        ? {
+                                            ...i,
+                                            quantity: Math.max(
+                                              1,
+                                              i.quantity - 1,
+                                            ),
+                                          }
+                                        : i,
+                                    ),
+                                  )
+                                }
+                              >
+                                <Minus size={13} />
+                              </button>
+                              <span>{line.quantity}</span>
+                              <button
+                                onClick={() =>
+                                  setCart((c) =>
+                                    c.map((i) =>
+                                      i.variantId === line.variantId
+                                        ? { ...i, quantity: i.quantity + 1 }
+                                        : i,
+                                    ),
+                                  )
+                                }
+                              >
+                                <Plus size={13} />
+                              </button>
+                            </div>
+                            <button
+                              className="remove-line"
+                              onClick={() =>
+                                setCart((c) =>
+                                  c.filter(
+                                    (i) => i.variantId !== line.variantId,
+                                  ),
+                                )
+                              }
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="cart-empty">
+                        <div className="empty-bag">
+                          <ShoppingCart size={23} />
+                        </div>
+                        <strong>Your cart is ready</strong>
+                        <span>Select a product to start this sale.</span>
+                        <div className="scan-hint">
+                          <Barcode size={15} />
+                          Scan any SKU or barcode above
+                        </div>
+                      </div>
+                    )}
+                    <div className="totals-area">
+                      <div className="discount-control">
+                        <div>
+                          <span>Discount</span>
+                          <div className="discount-input">
+                            <input
+                              aria-label="Discount amount"
+                              type="number"
+                              min="0"
+                              value={discount}
+                              onChange={(e) => setDiscount(e.target.value)}
+                              placeholder="Add discount"
+                            />
+                            <select
+                              aria-label="Discount type"
+                              value={discountKind}
+                              onChange={(e) => setDiscountKind(e.target.value)}
+                            >
+                              <option value="percent">%</option>
+                              <option value="fixed">$</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div className="tax-control">
+                          <span>Tax rate</span>
+                          <label>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              value={taxRate}
+                              onChange={(e) => setTaxRate(e.target.value)}
+                            />
+                            %
+                          </label>
+                        </div>
+                      </div>
+                      <div className="total-row">
+                        <span>Subtotal</span>
+                        <b>{money(subtotal)}</b>
+                      </div>
+                      <div className="total-row">
+                        <span>Discount</span>
+                        <b className="discount-value">
+                          − {money(discountCents)}
+                        </b>
+                      </div>
+                      <div className="total-row">
+                        <span>
+                          Tax <small>({taxRate || 0}%)</small>
+                        </span>
+                        <b>{money(taxCents)}</b>
+                      </div>
+                      <div className="grand-total">
+                        <span>Total due</span>
+                        <strong>{money(total)}</strong>
+                      </div>
+                      {insufficientStock && (
+                        <div className="stock-warning">
+                          Cart quantity exceeds this terminal's available stock.
+                        </div>
+                      )}
+                      <button
+                        className="checkout-button"
+                        disabled={!cart.length || insufficientStock}
+                        onClick={() => setPaymentOpen(true)}
+                      >
+                        <span>
+                          <CircleDollarSign size={17} />
+                          Charge customer
+                        </span>
+                        <b>
+                          {money(total)} <span>→</span>
+                        </b>
+                      </button>
+                      <div className="secure-note">
+                        <Check size={13} />
+                        Sale saves on this device before confirmation
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              </>
+            }
+          />
+          <Route
+            path="/inventory"
+            element={<InventoryPage catalog={catalog} reload={reloadCatalog} />}
+          />
+          <Route
+            path="/receipts"
+            element={
+              <ReceiptsPage
+                sales={matchingSales}
+                search={receiptSearch}
+                setSearch={setReceiptSearch}
+                onReturn={openReturn}
+                onView={openReceipt}
+              />
+            }
+          />
+        </Routes>
+      </main>
+      {notice && (
+        <div className="toast-notice">
+          <Check size={16} />
+          {notice}
+          <button onClick={() => setNotice('')}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+      {paymentOpen && (
+        <div className="modal-backdrop" onClick={() => setPaymentOpen(false)}>
+          <div
+            className="modal payment-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-heading">
+              <div>
+                <div className="eyebrow">PAYMENT</div>
+                <h2>Complete sale</h2>
+              </div>
+              <button
+                className="icon-button"
+                onClick={() => setPaymentOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="amount-due">
+              <span>Amount due</span>
+              <strong>{money(total)}</strong>
+            </div>
+            <div className="tender-tabs">
+              <button
+                className={tender === 'cash' ? 'chosen' : ''}
+                onClick={() => setTender('cash')}
+              >
+                <CircleDollarSign size={18} />
+                Cash
+              </button>
+              <button
+                className={tender === 'card' ? 'chosen' : ''}
+                onClick={() => setTender('card')}
+              >
+                <CreditCard size={18} />
+                Card
+              </button>
+            </div>
+            {tender === 'cash' ? (
+              <>
+                <label className="field-label">Cash received</label>
+                <div className="cash-input">
+                  <span>$</span>
+                  <input
+                    autoFocus
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={cashReceived}
+                    onChange={(e) => setCashReceived(e.target.value)}
+                    placeholder="0.00"
+                  />
+                  <button
+                    onClick={() => setCashReceived((total / 100).toFixed(2))}
+                  >
+                    Exact
+                  </button>
+                </div>
+                <div className="change-row">
+                  <span>Change due</span>
+                  <strong>{money(changeCents)}</strong>
+                </div>
+              </>
+            ) : (
+              <div className="card-sim-note">
+                <CreditCard size={18} />
+                <span>
+                  Demo card confirmation
+                  <br />
+                  <small>
+                    No payment provider is connected. This records a simulated
+                    card tender.
+                  </small>
+                </span>
+              </div>
+            )}
+            <button
+              className="checkout-button modal-charge"
+              disabled={
+                tender === 'cash' &&
+                Math.round((Number(cashReceived) || 0) * 100) < total
+              }
+              onClick={finishSale}
+            >
+              <span>
+                <Check size={17} />
+                {tender === 'cash'
+                  ? 'Complete cash sale'
+                  : 'Confirm simulated card'}
+              </span>
+              <b>
+                {money(total)} <span>→</span>
+              </b>
+            </button>
+          </div>
+        </div>
+      )}
+      {receipt && (
+        <div className="modal-backdrop" onClick={() => setReceipt(null)}>
+          <div
+            className="modal receipt-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-heading no-print">
+              <div>
+                <div className="eyebrow">SALE COMPLETED</div>
+                <h2>Receipt ready</h2>
+              </div>
+              <button className="icon-button" onClick={() => setReceipt(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <ReceiptView receipt={receipt} />
+            <div className="receipt-actions no-print">
+              <button
+                className="secondary-button"
+                onClick={() => window.print()}
+              >
+                <Printer size={16} />
+                Print receipt
+              </button>
+              <button
+                className="primary-button"
+                onClick={() => setReceipt(null)}
+              >
+                New sale <ArrowDownToLine size={16} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {returnReceipt && (
+        <div className="modal-backdrop" onClick={() => setReturnReceipt(null)}>
+          <div
+            className="modal return-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-heading">
+              <div>
+                <div className="eyebrow">
+                  RETURN · {returnReceipt.receiptId}
+                </div>
+                <h2>Refund items</h2>
+              </div>
+              <button
+                className="icon-button"
+                onClick={() => setReturnReceipt(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="return-help">
+              Enter the quantity to return for each item. Refund is simulated
+              and the local stock will be restored.
+            </p>
+            {returnReceipt.items.map((item) => (
+              <div className="return-line" key={item.id}>
+                <div>
+                  <strong>{item.name}</strong>
+                  <span>
+                    {item.color} / {item.size} ·{' '}
+                    {item.quantity - (returnReceipt.returned[item.id] || 0)}{' '}
+                    eligible
+                  </span>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  max={item.quantity - (returnReceipt.returned[item.id] || 0)}
+                  value={returnQty[item.id] || 0}
+                  onChange={(e) =>
+                    setReturnQty((q) => ({ ...q, [item.id]: e.target.value }))
+                  }
+                />
+              </div>
+            ))}
+            <button
+              className="primary-button return-confirm"
+              onClick={completeReturn}
+            >
+              <ArrowLeftRight size={16} />
+              Confirm return & refund
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InventoryPage({ catalog, reload }) {
+  const [term, setTerm] = useState('');
+  const [saved, setSaved] = useState(false);
+  const rows = catalog.filter((item) =>
+    `${item.product?.name} ${item.sku} ${item.barcode}`
+      .toLowerCase()
+      .includes(term.toLowerCase()),
+  );
+  const adjust = async (item, value) => {
+    const stock = Math.max(0, Number(value) || 0);
+    const delta = stock - item.stock;
+    if (!delta) return;
+    const createdAt = new Date().toISOString();
+    await db.transaction(
+      'rw',
+      db.variants,
+      db.movements,
+      db.outbox,
+      async () => {
+        await db.variants.update(item.id, { stock });
+        await db.movements.add({
+          id: makeId(),
+          storeId: 'darimac-demo-store',
+          variantId: item.id,
+          type: 'ADJUSTMENT',
+          quantity: delta,
+          createdAt,
+          terminalId,
+        });
+        await db.outbox.add(
+          enqueue('ADJUSTMENT', {
+            storeId: 'darimac-demo-store',
+            variantId: item.id,
+            quantity: delta,
+            createdAt,
+            terminalId,
+          }),
+        );
+      },
+    );
+    await reload();
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1800);
+  };
+  return (
+    <div className="subpage">
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">STORE OPERATIONS</div>
+          <h1>Inventory</h1>
+          <p>
+            Manage local variant quantities. Updates are logged as stock
+            movements.
+          </p>
+        </div>
+        <span className="inventory-count">
+          <Shirt size={15} />
+          {catalog.length} variants
+        </span>
+      </div>
+      <section className="panel inventory-panel">
+        <div className="table-toolbar">
+          <div>
+            <h2>Product variants</h2>
+            <p>Each size and color has a unique SKU.</p>
+          </div>
+          <div className="search-box compact">
+            <Search size={16} />
+            <input
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+              placeholder="Search inventory"
+            />
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>PRODUCT</th>
+                <th>SKU</th>
+                <th>COLOR / SIZE</th>
+                <th>PRICE</th>
+                <th>ON HAND</th>
+                <th>STATUS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((item) => (
+                <tr key={item.id}>
+                  <td>
+                    <div className="table-product">
+                      <div className="table-thumb">
+                        {item.product?.name.slice(0, 1)}
+                      </div>
+                      <div>
+                        <strong>{item.product?.name}</strong>
+                        <span>{item.product?.category}</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="sku-cell">{item.sku}</td>
+                  <td>
+                    {item.color} · {item.size}
+                  </td>
+                  <td>{money(item.priceCents)}</td>
+                  <td>
+                    <input
+                      className="stock-input"
+                      aria-label={`Stock for ${item.sku}`}
+                      type="number"
+                      min="0"
+                      defaultValue={item.stock}
+                      onBlur={(e) => adjust(item, e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <span
+                      className={`status-chip ${
+                        item.stock < 3 ? 'warning' : 'good'
+                      }`}
+                    >
+                      {item.stock < 3 ? 'Low stock' : 'In stock'}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {saved && (
+          <div className="save-toast">
+            <Check size={14} />
+            Inventory updated locally
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function ReceiptsPage({ sales, search, setSearch, onReturn, onView }) {
+  return (
+    <div className="subpage">
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">STORE OPERATIONS</div>
+          <h1>Sales & returns</h1>
+          <p>Receipts are saved on this terminal and searchable offline.</p>
+        </div>
+        <span className="inventory-count">
+          <History size={15} />
+          {sales.length} receipts
+        </span>
+      </div>
+      <section className="panel inventory-panel">
+        <div className="table-toolbar">
+          <div>
+            <h2>Receipt history</h2>
+            <p>Look up a receipt to view it or record a refund.</p>
+          </div>
+          <div className="search-box compact">
+            <Search size={16} />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search receipt ID"
+            />
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>RECEIPT</th>
+                <th>DATE / TIME</th>
+                <th>PAYMENT</th>
+                <th>STATUS</th>
+                <th>TOTAL</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {sales.map((sale) => (
+                <tr key={sale.id}>
+                  <td>
+                    <strong className="receipt-id">{sale.receiptId}</strong>
+                  </td>
+                  <td>{new Date(sale.createdAt).toLocaleString()}</td>
+                  <td className="payment-label">
+                    {sale.payment?.method === 'cash' ? (
+                      <CircleDollarSign size={15} />
+                    ) : (
+                      <CreditCard size={15} />
+                    )}{' '}
+                    {sale.payment?.method}
+                  </td>
+                  <td>
+                    <span className="status-chip good">Paid</span>
+                  </td>
+                  <td>
+                    <strong>{money(sale.totalCents)}</strong>
+                  </td>
+                  <td>
+                    <button
+                      className="text-button"
+                      onClick={() => onView(sale)}
+                    >
+                      View / print
+                    </button>
+                    <button
+                      className="text-button"
+                      onClick={() => onReturn(sale)}
+                    >
+                      Return <ArrowLeftRight size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!sales.length && (
+            <div className="empty-state history-empty">
+              <History size={24} />
+              <strong>No receipts found</strong>
+              <span>Completed sales will appear here for offline lookup.</span>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ReceiptView({ receipt }) {
+  const items = receipt.items || [];
+  return (
+    <div className="receipt-paper">
+      <div className="receipt-brand">
+        <div className="receipt-logo">D</div>
+        <strong>DARIMAC BOUTIQUE</strong>
+        <span>Colombo · Main store</span>
+      </div>
+      <div className="receipt-rule" />
+      <div className="receipt-meta">
+        <span>RECEIPT</span>
+        <strong>{receipt.receiptId}</strong>
+        <span>{new Date(receipt.createdAt).toLocaleString()}</span>
+        <span>Terminal {receipt.terminalId}</span>
+      </div>
+      <div className="receipt-rule" />
+      <div className="receipt-items">
+        {items.map((item) => (
+          <div className="receipt-item" key={item.id}>
+            <span>
+              {item.quantity} × {item.name}
+              <small>
+                {item.color} / {item.size}
+              </small>
+            </span>
+            <b>{money(item.unitPriceCents * item.quantity)}</b>
+          </div>
+        ))}
+      </div>
+      <div className="receipt-rule" />
+      <div className="receipt-totals">
+        <span>
+          Subtotal <b>{money(receipt.subtotalCents)}</b>
+        </span>
+        <span>
+          Discount <b>− {money(receipt.discountCents)}</b>
+        </span>
+        <span>
+          Tax <b>{money(receipt.taxCents)}</b>
+        </span>
+        <strong>
+          Total <b>{money(receipt.totalCents)}</b>
+        </strong>
+        <span>
+          Paid by {receipt.payment?.method}{' '}
+          <b>{money(receipt.payment?.receivedCents)}</b>
+        </span>
+        {receipt.payment?.method === 'cash' && (
+          <span>
+            Change <b>{money(receipt.payment?.changeCents)}</b>
+          </span>
+        )}
+      </div>
+      <div className="receipt-rule" />
+      <div className="receipt-thanks">
+        Thank you for shopping with us.
+        <br />
+        We hope to see you again!
+      </div>
+    </div>
+  );
+}
+
+export default App;

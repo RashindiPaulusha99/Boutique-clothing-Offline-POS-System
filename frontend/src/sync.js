@@ -1,0 +1,75 @@
+import { db, makeId } from './db';
+
+const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
+let syncing = false;
+
+export async function checkServerConnection() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const response = await fetch(`${apiBase}/api/health`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function syncPending() {
+  if (syncing || !(await checkServerConnection())) return;
+  syncing = true;
+  try {
+    const pending = await db.outbox.orderBy('[createdAt+id]').toArray();
+    for (const event of pending) {
+      if (event.status === 'synced') continue;
+      if (event.nextAttemptAt > Date.now()) break;
+      await db.outbox.update(event.id, { status: 'processing' });
+      try {
+        const response = await fetch(`${apiBase}/api/sync/events`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': event.id,
+          },
+          body: JSON.stringify(event),
+          cache: 'no-store',
+        });
+        if (!response.ok) throw new Error(`Sync failed (${response.status})`);
+        await db.outbox.update(event.id, {
+          status: 'synced',
+          syncedAt: new Date().toISOString(),
+          lastError: null,
+        });
+      } catch (error) {
+        const attempts = (event.attempts || 0) + 1;
+        await db.outbox.update(event.id, {
+          status: 'failed',
+          attempts,
+          lastError: error.message,
+          nextAttemptAt:
+            Date.now() + Math.min(300000, 1000 * 2 ** Math.min(attempts, 8)),
+        });
+        break;
+      }
+    }
+  } finally {
+    syncing = false;
+  }
+}
+
+export function enqueue(eventType, payload) {
+  const now = new Date().toISOString();
+  return {
+    id: makeId(),
+    eventType,
+    createdAt: now,
+    status: 'pending',
+    attempts: 0,
+    nextAttemptAt: 0,
+    payload,
+  };
+}
