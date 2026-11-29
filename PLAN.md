@@ -44,7 +44,7 @@ Each step should be committed independently once its acceptance check is met. No
 - Search past locally stored receipts, show/print historical receipts, and process full/partial item returns.
 - Enforce return quantity against sold quantities, restore local stock once, and queue a simulated refund event.
 
-**Current state:** offline receipt lookup/printing, full or partial returns, local stock restoration, and queued refund sync are implemented. Receipt history shows partial/full return status and refund totals; fully returned receipts cannot be refunded again. Automated and browser-level edge-case verification is still pending.
+**Current state:** tests confirm local receipt lookup/search and return status survive IndexedDB close/reopen, partial returns restore stock, and over-returns are rejected. Sale and return events sync in sequence after reopening. Browser receipt printing remains to be manually verified.
 
 ### 5. `feat: add PostgreSQL schema and Spring sync API`
 
@@ -60,7 +60,7 @@ Each step should be committed independently once its acceptance check is met. No
 - Probe API health, show API-connected state and pending count, send events chronologically, and retry with exponential backoff.
 - Preserve IDs across lost responses so retries cannot duplicate receipts or inventory movements.
 
-**Current state:** PWA shell/assets are precached for offline reload. Local sales, receipts, inventory movements, and outbox events persist in IndexedDB. Dexie v4 adds a migrated per-terminal sequence; automatic startup/reconnect/periodic sync sends events in order, holds later events behind a retry, and uses stable idempotency IDs with exponential backoff. Production-build offline checks and sync fault scenarios remain to be verified.
+**Current state:** tests confirm sales, receipts, returns, and outbox events survive IndexedDB close/reopen, sync in chronological order afterward, and hold later events when an earlier sync fails. The app shell is configured for PWA caching; production build and browser-level offline reload verification remain because this machine has Node 17 instead of the required Node 20+ and browser control is unavailable.
 
 ### 7. `feat: add multi-store BOGO and loyalty foundations`
 

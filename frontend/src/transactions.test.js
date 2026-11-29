@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, seedCatalog } from './db';
 import { calculateTotals } from './pricing';
+import { buildReceiptHistory, searchReceiptHistory } from './receiptHistory';
+import { syncPending } from './sync';
 import { createLocalReturn, createLocalSale } from './transactions';
 
 describe('durable local POS transactions', () => {
@@ -217,5 +219,72 @@ describe('durable local POS transactions', () => {
     ).rejects.toThrow('Return quantity exceeds the remaining quantity sold');
     expect(await db.returns.count()).toBe(1);
     expect(await db.outbox.where('eventType').equals('RETURN').count()).toBe(1);
+  });
+
+  it('restores receipt lookup and return status after reload, then syncs sale before return', async () => {
+    const variant = await db.variants.where('sku').equals('TEE-NV-L').first();
+    const sale = await createLocalSale({
+      cart: [{
+        variantId: variant.id,
+        productId: variant.productId,
+        name: 'Summer Tee',
+        sku: variant.sku,
+        color: variant.color,
+        size: variant.size,
+        priceCents: variant.priceCents,
+        quantity: 1,
+      }],
+      subtotal: 2500,
+      discountCents: 0,
+      taxCents: 250,
+      total: 2750,
+      taxRate: 10,
+      tender: 'cash',
+      cashReceived: '30',
+      terminalId: 'TERM-TEST',
+      storeId: 'darimac-demo-store',
+    });
+    await createLocalReturn({
+      sale,
+      requestedItems: [{ saleItemId: sale.items[0].id, quantity: 1 }],
+      terminalId: 'TERM-TEST',
+    });
+
+    db.close();
+    await db.open();
+
+    const [savedSales, savedReturns, savedItems, queued] = await Promise.all([
+      db.sales.toArray(),
+      db.returns.toArray(),
+      db.saleItems.toArray(),
+      db.outbox.orderBy('sequence').toArray(),
+    ]);
+    const history = buildReceiptHistory(
+      savedSales,
+      savedReturns,
+      savedItems,
+      'darimac-demo-store',
+    );
+    expect(searchReceiptHistory(history, sale.receiptId)).toMatchObject([
+      {
+        receiptId: sale.receiptId,
+        soldQuantity: 1,
+        returnedQuantity: 1,
+        returnCount: 1,
+      },
+    ]);
+    expect(searchReceiptHistory(history, 'missing-receipt')).toHaveLength(0);
+    expect(await db.saleItems.where('saleId').equals(sale.id).count()).toBe(1);
+    expect(queued.map((event) => event.eventType)).toEqual(['SALE', 'RETURN']);
+
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: true });
+    await syncPending();
+    const eventCalls = globalThis.fetch.mock.calls.slice(1);
+    expect(eventCalls.map((call) => call[1].headers['Idempotency-Key'])).toEqual(
+      queued.map((event) => event.id),
+    );
+    expect((await db.outbox.orderBy('sequence').toArray()).every(
+      (event) => event.status === 'synced',
+    )).toBe(true);
   });
 });

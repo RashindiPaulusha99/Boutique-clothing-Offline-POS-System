@@ -29,6 +29,7 @@ import { db, makeId, seedCatalog } from './db';
 import { checkServerConnection, enqueue, syncPending } from './sync';
 import { calculateBogoDiscount, calculateTotals } from './pricing';
 import { filterCatalog, findScannedVariant } from './catalogSearch';
+import { buildReceiptHistory, searchReceiptHistory } from './receiptHistory';
 import { createLocalReturn, createLocalSale } from './transactions';
 
 const CURRENCY = import.meta.env.VITE_CURRENCY || 'USD';
@@ -118,38 +119,8 @@ function App() {
       db.returns.toArray(),
       db.saleItems.toArray(),
     ]);
-    const soldQuantities = new Map();
-    savedItems.forEach((item) => {
-      soldQuantities.set(
-        item.saleId,
-        (soldQuantities.get(item.saleId) || 0) + item.quantity,
-      );
-    });
-    const returnedBySale = new Map();
-    savedReturns.forEach((record) => {
-      const current = returnedBySale.get(record.saleId) || {
-        quantity: 0,
-        amountCents: 0,
-        count: 0,
-      };
-      current.quantity += (record.items || []).reduce(
-        (sum, item) => sum + item.quantity,
-        0,
-      );
-      current.amountCents += record.amountCents || 0;
-      current.count += 1;
-      returnedBySale.set(record.saleId, current);
-    });
     setPending(events.filter((e) => e.status !== 'synced').length);
-    setSales(
-      savedSales.filter((sale) => sale.storeId === activeStoreId).map((sale) => ({
-        ...sale,
-        soldQuantity: soldQuantities.get(sale.id) || 0,
-        returnedQuantity: returnedBySale.get(sale.id)?.quantity || 0,
-        returnedAmountCents: returnedBySale.get(sale.id)?.amountCents || 0,
-        returnCount: returnedBySale.get(sale.id)?.count || 0,
-      })),
-    );
+    setSales(buildReceiptHistory(savedSales, savedReturns, savedItems, activeStoreId));
   }, [activeStoreId]);
 
   useEffect(() => {
@@ -490,11 +461,7 @@ function App() {
     setNotice(`${money(record.amountCents)} refund saved on this device; local stock restored.`);
   };
 
-  const matchingSales = sales.filter(
-    (sale) =>
-      !receiptSearch ||
-      sale.receiptId.toLowerCase().includes(receiptSearch.toLowerCase()),
-  );
+  const matchingSales = searchReceiptHistory(sales, receiptSearch);
 
   return (
     <div className="app-shell">
