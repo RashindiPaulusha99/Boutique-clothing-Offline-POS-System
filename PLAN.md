@@ -28,7 +28,7 @@ Each step should be committed independently once its acceptance check is met. No
 - Seed realistic sizes/colors with stable SKU, barcode, and UUID values; keep the frontend seed in sync with the Flyway seed.
 - Build inventory search and stock adjustments as immutable movements.
 
-**Current state:** seeded apparel catalog, local product/variant create and edit forms, unique local SKU/barcode indexes, stock adjustments, and idempotent catalog sync events are implemented. Runtime sync and full catalog behavior still need verification.
+**Current state:** seeded catalog verification passes for 12 products and 30 apparel variants, with unique local SKU/barcode indexes, linked store stock, integer-cent prices, and required size/color fields. Backend product/variant upserts were exercised against a disposable PostgreSQL database and stored the expected opening stock movement. Browser-level form/scan checks remain.
 
 ### 3. `feat: build POS cart and offline checkout`
 
