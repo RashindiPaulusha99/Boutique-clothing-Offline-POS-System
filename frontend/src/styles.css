@@ -182,11 +182,34 @@ a {
   box-shadow: 0 8px 24px #25213a12;
 }
 .store-menu-item {
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 6px;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.store-menu-item:hover,
+.store-menu-item[aria-current='true'] {
+  background: #f8f7ff;
+}
+.store-menu-add {
+  width: 100%;
+  margin-top: 5px;
+  padding: 8px 6px;
+  border: 1px dashed #d9d5ed;
+  border-radius: 6px;
+  background: #fff;
   color: var(--brand);
+  text-align: left;
+  font-size: 10px;
+  font-weight: 600;
 }
 .store-menu-item strong,
 .store-menu-item small {
@@ -726,6 +749,51 @@ a {
   border-top: 1px solid #eeedf2;
   padding: 14px 17px 12px;
 }
+.checkout-growth-tools {
+  display: grid;
+  gap: 9px;
+  margin-bottom: 13px;
+}
+.checkout-promotion-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 1px solid #e9e6ff;
+  border-radius: 6px;
+  background: #faf9ff;
+  cursor: pointer;
+}
+.checkout-promotion-toggle input {
+  accent-color: var(--brand);
+}
+.checkout-promotion-toggle strong,
+.checkout-promotion-toggle small,
+.loyalty-customer-fields small {
+  display: block;
+}
+.checkout-promotion-toggle strong {
+  font-size: 10px;
+}
+.checkout-promotion-toggle small,
+.loyalty-customer-fields small {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 9px;
+}
+.loyalty-customer-fields {
+  display: grid;
+  gap: 6px;
+}
+.loyalty-customer-fields input {
+  width: 100%;
+  height: 31px;
+  padding: 0 9px;
+  border: 1px solid #eae9ef;
+  border-radius: 5px;
+  outline-color: #b8afff;
+  font-size: 10px;
+}
 .discount-control {
   display: flex;
   justify-content: space-between;
@@ -1162,6 +1230,25 @@ tbody tr:last-child td {
 .receipt-id {
   font-family: ui-monospace, monospace;
   color: #7165e9;
+}
+.receipt-actions-cell {
+  min-width: 190px;
+}
+.receipt-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.receipt-row-action {
+  min-height: 30px;
+  padding: 0 9px;
+  white-space: nowrap;
+  font-size: 9px;
+}
+.return-row-action:not(:disabled):hover {
+  border-color: #7367f0;
+  color: #6558e8;
+  background: #f8f7ff;
 }
 .text-button {
   border: 0;

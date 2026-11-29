@@ -58,7 +58,7 @@ Cash sales are recorded locally with amount received and change. Card is explici
 | Stock | `inventory_balances` is a queryable cached balance. `inventory_movements` is the source ledger for opening stock, sale, return, and adjustment changes. `inventory_reconciliation` records negative-stock exceptions. |
 | Checkout | `sales` has a unique receipt per store and a unique terminal sequence. `sale_items` snapshots SKU, product name, size/color, unit price, quantity, discounts, tax, and any applied promotion. `payments` is one-to-one with a sale. |
 | Refunds | `pos_returns` references the original sale; `return_items` references both the return and original sale item, with quantity and amount. The API locks the sold line while checking aggregate returned quantity. |
-| Growth | `promotions.rule_config` stores rule data (for example BOGO eligibility and reward); applied promotion IDs and discount amounts are retained on sale lines. `customers` and idempotent `loyalty_transactions` provide an extension point for points earn/redeem. |
+| Growth | `promotions.rule_config` is the promotion authoring extension point. The current fixed BOGO offer snapshots its name and discount on the sale and discount on sale lines. `customers` and idempotent `loyalty_transactions` store customer and earned-point history. |
 | Sync | `sync_events.id` and `sync_events.idempotency_key` are unique; the API requires them to be the same UUID and stores the event payload and status. |
 
 UUID IDs are generated on the terminal for sale/return/event records. Seeded catalog and store IDs are deterministic so the demo client and backend share identities. Money is integer cents; the demo defaults to USD and 10% tax on the discounted subtotal, rounded to the nearest cent. Tax rate is editable at checkout. Production tax inclusion, jurisdiction rules, currencies, and receipt numbering require store-specific configuration.
@@ -99,13 +99,15 @@ These choices reduce page changes and keep the commonly used decisions visible; 
 
 ### Second store, BOGO, and loyalty
 
-The catalog is already separate from stock. Adding a store is a new `stores` and terminal record plus balances/movements keyed to that store; product variants stay shared. BOGO belongs in the promotion evaluator and `rule_config`, not in JSX. Checkout records the exact applied promotion and discount on each sale line so later edits to a rule do not rewrite past receipts.
+The POS can add a store while online or offline, switch the active location, cache the shared store list, and keep stock rows keyed by `(store_id, variant_id)`. Store registration is an ordered outbox event; other terminals download the store list from `/api/stores` when connected. The catalog stays shared, but each terminal maintains its local quantity per store and syncs movements to the matching cloud balance.
 
-Loyalty can add a customer lookup/selection and append earn/redeem entries to `loyalty_transactions`, keyed by sale and an idempotency UUID. While offline, terminals should queue proposed point changes, show them as pending, and avoid spending the same cloud balance independently across terminals. On sync, the server serializes point redemption against the current balance and flags a conflict for staff; a paid sale remains intact even if points require adjustment.
+Checkout includes an opt-in BOGO rule: buy one, get one free for each pair of the same variant. It calculates the free-unit discount before tax and snapshots the discount and offer name on the sale/receipt. This is a fixed demo rule; promotion authoring, date windows, category eligibility, and stacking rules are not implemented yet.
+
+Cashiers can attach a customer by phone or register one at checkout. The terminal awards one point per whole currency unit spent, saves the customer, sale link, and points ledger locally, and queues customer upsert, sale, and points events in order. The backend applies the loyalty ledger idempotently. Points are earned only; balance download, redemption, and refund reversal are not implemented, so terminals cannot safely spend points across stores while offline. A customer registered independently on two disconnected terminals can be duplicated until customer conflict resolution is added.
 
 ## Current implementation gaps
 
 - The API is currently open for demo sync, including physical-count reconciliation; add terminal enrollment/authentication, manager role checks, and an audit actor before using real store data.
-- The backend accepts product/variant upserts, sales, returns, and stock adjustments. There is not yet a cloud catalog/stock pull endpoint.
-- Receipt/history, partial local returns, inventory adjustments, PWA shell, and API idempotency are implemented as an MVP. Focused frontend and backend unit tests are written, but they have not run in this environment; browser-level offline/reload/printing tests and deployment are still pending.
-- No external card provider, real refund processor, customer loyalty workflow, BOGO authoring UI, multi-store management UI, or production backup restore drill is configured.
+- The backend accepts product/variant/store/customer upserts, sales, returns, stock adjustments, and loyalty earn events. Store metadata can be pulled; there is not yet a cloud catalog or inventory-balance pull endpoint.
+- Receipt/history, partial local returns, inventory adjustments, PWA shell, store switching, fixed BOGO, customer point earning, and API idempotency are implemented as an MVP. Focused frontend and backend unit tests are written, but they have not run in this environment; browser-level offline/reload/printing tests and deployment are still pending.
+- No external card provider, real refund processor, promotion authoring UI, loyalty redemption/refund reversal, or production backup restore drill is configured.

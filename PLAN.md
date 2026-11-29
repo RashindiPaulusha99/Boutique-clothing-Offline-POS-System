@@ -62,7 +62,15 @@ Each step should be committed independently once its acceptance check is met. No
 
 **Current state:** PWA shell/assets are precached for offline reload. Local sales, receipts, inventory movements, and outbox events persist in IndexedDB. Dexie v4 adds a migrated per-terminal sequence; automatic startup/reconnect/periodic sync sends events in order, holds later events behind a retry, and uses stable idempotency IDs with exponential backoff. Production-build offline checks and sync fault scenarios remain to be verified.
 
-### 7. `test: cover offline sales, sync, returns, and pricing`
+### 7. `feat: add multi-store BOGO and loyalty foundations`
+
+- Add store creation/listing, active-store switching, and per-store local inventory; sync stores to the API.
+- Apply an explicit BOGO rule at checkout and snapshot its discount on the sale and receipt.
+- Register customers by phone, award points locally with the sale, and sync customer/loyalty ledger events idempotently.
+
+**Current state:** store switching and per-store stock, same-variant buy-one-get-one, and offline points earning are implemented. Promotion authoring, points redemption, cloud balance download, and return-point reversal remain follow-up work.
+
+### 8. `test: cover offline sales, sync, returns, and pricing`
 
 - Add frontend unit/component coverage for discount/tax, durable local cash checkout, stock updates, receipt IDs, partial/full returns, and retry behavior.
 - Add backend tests for event idempotency, transaction rollback, and two-terminal oversell reconciliation.
@@ -70,14 +78,14 @@ Each step should be committed independently once its acceptance check is met. No
 
 **Current state:** focused unit tests are written for frontend pricing, sale persistence/rollback, partial returns, ordered retries, backend idempotency, and negative-stock reconciliation. They have not run yet; browser-level offline/printing coverage remains.
 
-### 8. `docs: document architecture, costs, and operations`
+### 9. `docs: document architecture, costs, and operations`
 
 - Maintain `ARCHITECTURE.md` with the Mermaid system map, local/cloud choices, schema, conflict policy, cashier UX, future stores/BOGO/loyalty, and dated cost sources.
 - Keep README setup, demo workflow, backup setup/restore, limitations, and production safeguards accurate.
 
 **Current state:** both documents exist; update after test/deployment results.
 
-### 9. `deploy: prepare public demo configuration`
+### 10. `deploy: prepare public demo configuration`
 
 - Configure public static frontend and Java API/database hosting only after build validation.
 - Deploy only when hosting credentials and database access are available; configure allowed origins, secrets, backup key, migrations, and demo credentials.

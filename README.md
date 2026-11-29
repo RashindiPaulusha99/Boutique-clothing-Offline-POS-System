@@ -80,5 +80,5 @@ The first app load must download the app shell. Thereafter the installed PWA can
 - The API endpoints are open for the fictional-data demo. Do not connect real store/customer data until terminal authentication, authorization, and audit controls are added.
 - Card tender and refunds are simulations; no financial provider is connected.
 - Negative stock is accepted to preserve paid receipts, then flagged for manager reconciliation.
-- Cloud catalog/stock download, reconciliation UI, BOGO authoring, loyalty flows, production auth, end-to-end coverage, and public deployment remain follow-up work.
+- Store creation/switching, same-variant buy-one-get-one, and offline loyalty point earning are available in the current MVP. Promotion authoring, point redemption/refund reversal, cloud customer point-balance download, production auth, end-to-end coverage, and public deployment remain follow-up work.
 - Free hosting is for assessment demos only. The proposed paid first-store estimate and its limits are documented in the architecture file; no deployment or reliability SLA is claimed.

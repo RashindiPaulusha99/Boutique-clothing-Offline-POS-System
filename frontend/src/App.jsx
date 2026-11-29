@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { db, makeId, seedCatalog } from './db';
 import { checkServerConnection, enqueue, syncPending } from './sync';
-import { calculateTotals } from './pricing';
+import { calculateBogoDiscount, calculateTotals } from './pricing';
 import { createLocalReturn, createLocalSale } from './transactions';
 
 const CURRENCY = import.meta.env.VITE_CURRENCY || 'USD';
@@ -52,21 +52,24 @@ const terminalId =
     return id;
   })();
 
-function useCatalog() {
+function useCatalog(storeId) {
   const [items, setItems] = useState([]);
   const reload = useCallback(async () => {
     await seedCatalog();
-    const [products, variants] = await Promise.all([
+    const [products, variants, stockRows] = await Promise.all([
       db.products.toArray(),
       db.variants.toArray(),
+      db.storeStocks.where('storeId').equals(storeId).toArray(),
     ]);
+    const stockByVariant = new Map(stockRows.map((row) => [row.variantId, row.quantity]));
     setItems(
       variants.map((v) => ({
         ...v,
+        stock: stockByVariant.get(v.id) ?? 0,
         product: products.find((p) => p.id === v.productId),
       })),
     );
-  }, []);
+  }, [storeId]);
   useEffect(() => {
     reload();
   }, [reload]);
@@ -75,16 +78,24 @@ function useCatalog() {
 
 function App() {
   const location = useLocation();
+  const [activeStoreId, setActiveStoreId] = useState(
+    localStorage.getItem('boutique-active-store-id') || 'darimac-demo-store',
+  );
+  const [stores, setStores] = useState([]);
   const [online, setOnline] = useState(navigator.onLine);
   const [apiAvailable, setApiAvailable] = useState(false);
   const [pending, setPending] = useState(0);
-  const [catalog, reloadCatalog] = useCatalog();
+  const [catalog, reloadCatalog] = useCatalog(activeStoreId);
   const [sales, setSales] = useState([]);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('All items');
   const [cart, setCart] = useState([]);
   const [discount, setDiscount] = useState('');
   const [discountKind, setDiscountKind] = useState('percent');
+  const [bogoEnabled, setBogoEnabled] = useState(false);
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerMatch, setCustomerMatch] = useState(null);
   const [taxRate, setTaxRate] = useState(10);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [saleSaving, setSaleSaving] = useState(false);
@@ -130,7 +141,7 @@ function App() {
     });
     setPending(events.filter((e) => e.status !== 'synced').length);
     setSales(
-      savedSales.map((sale) => ({
+      savedSales.filter((sale) => sale.storeId === activeStoreId).map((sale) => ({
         ...sale,
         soldQuantity: soldQuantities.get(sale.id) || 0,
         returnedQuantity: returnedBySale.get(sale.id)?.quantity || 0,
@@ -138,13 +149,56 @@ function App() {
         returnCount: returnedBySale.get(sale.id)?.count || 0,
       })),
     );
+  }, [activeStoreId]);
+
+  useEffect(() => {
+    db.stores.toArray().then((savedStores) => {
+      setStores(savedStores.filter((store) => store.active !== false));
+    });
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem('boutique-active-store-id', activeStoreId);
+  }, [activeStoreId]);
+
+  useEffect(() => {
+    let current = true;
+    const phone = customerPhone.trim().replace(/\s+/g, ' ');
+    if (!phone) {
+      setCustomerMatch(null);
+      return () => {
+        current = false;
+      };
+    }
+    db.customers.where('phone').equals(phone).first().then((customer) => {
+      if (current) setCustomerMatch(customer || null);
+    });
+    return () => {
+      current = false;
+    };
+  }, [customerPhone]);
 
   useEffect(() => {
     const probeAndSync = async () => {
       const available = await checkServerConnection();
       setApiAvailable(available);
-      if (available) await syncPending();
+      if (available) {
+        await syncPending();
+        try {
+          const response = await fetch(`${API_BASE_URL}/api/stores`, { cache: 'no-store' });
+          if (response.ok) {
+            const remoteStores = (await response.json()).map((store) => ({
+              ...store,
+              id: store.code === 'darimac-demo-store' ? 'darimac-demo-store' : store.id,
+              active: true,
+            }));
+            await db.stores.bulkPut(remoteStores);
+            setStores(await db.stores.toArray());
+          }
+        } catch {
+          // Continue with the locally cached store list when the API is unavailable.
+        }
+      }
       await refreshRecords();
     };
     const onlineHandler = () => {
@@ -189,11 +243,18 @@ function App() {
             .includes(text)),
     );
   }, [catalog, category, query]);
+  const requestedPromotionDiscountCents = calculateBogoDiscount(cart, bogoEnabled);
+  const manualTotals = calculateTotals(cart, discount, discountKind, taxRate);
+  const promotionDiscountCents = Math.min(
+    requestedPromotionDiscountCents,
+    Math.max(0, manualTotals.subtotal - manualTotals.discountCents),
+  );
   const { subtotal, discountCents, taxCents, total } = calculateTotals(
     cart,
     discount,
     discountKind,
     taxRate,
+    promotionDiscountCents,
   );
   const insufficientStock = cart.some(
     (line) =>
@@ -270,7 +331,33 @@ function App() {
   const clearCart = () => {
     setCart([]);
     setDiscount('');
+    setBogoEnabled(false);
     setCashReceived('');
+  };
+
+  const addStore = async () => {
+    const name = window.prompt('Enter the new store name');
+    if (!name?.trim()) return;
+    const locationName = window.prompt('Enter the store location') || '';
+    const store = {
+      id: makeId(),
+      code: makeId().slice(0, 8).toUpperCase(),
+      name: name.trim(),
+      location: locationName.trim(),
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
+    await db.transaction('rw', db.stores, db.outbox, db.syncMeta, async () => {
+      await db.stores.add(store);
+      await db.outbox.add(await enqueue('STORE_UPSERT', store));
+    });
+    const nextStores = [...stores, store];
+    setStores(nextStores);
+    setActiveStoreId(store.id);
+    setStoreMenuOpen(false);
+    await reloadCatalog();
+    await refreshRecords();
+    syncPending().then(refreshRecords);
   };
 
   const removeCartItem = (variantId) => {
@@ -278,6 +365,7 @@ function App() {
     setCart(remaining);
     if (!remaining.length) {
       setDiscount('');
+      setBogoEnabled(false);
       setCashReceived('');
     }
   };
@@ -292,7 +380,29 @@ function App() {
     saleInProgress.current = true;
     setSaleSaving(true);
     let complete;
+    let customer;
+    let loyaltyPointsEarned = 0;
     try {
+      if (customerPhone.trim()) {
+        const phone = customerPhone.trim().replace(/\s+/g, ' ');
+        customer = await db.customers.where('phone').equals(phone).first();
+        if (!customer) {
+          if (!customerName.trim()) {
+            setNotice('Enter the customer name to add them to loyalty.');
+            saleInProgress.current = false;
+            setSaleSaving(false);
+            return;
+          }
+          customer = {
+            id: makeId(),
+            name: customerName.trim(),
+            phone,
+            points: 0,
+            createdAt: new Date().toISOString(),
+          };
+        }
+        loyaltyPointsEarned = Math.floor(total / 100);
+      }
       complete = await createLocalSale({
         cart,
         subtotal,
@@ -303,8 +413,14 @@ function App() {
         tender,
         cashReceived,
         terminalId,
-        storeId: 'darimac-demo-store',
+        storeId: activeStoreId,
+        storeName: stores.find((store) => store.id === activeStoreId)?.name || 'Boutique Store',
+        storeLocation: stores.find((store) => store.id === activeStoreId)?.location || '',
         currency: CURRENCY,
+        customer,
+        loyaltyPointsEarned,
+        promotionDiscountCents,
+        promotionName: promotionDiscountCents ? 'Buy 1, get 1 free' : null,
       });
     } catch (error) {
       setNotice(error.message);
@@ -315,6 +431,10 @@ function App() {
     setReceipt(complete);
     setCart([]);
     setDiscount('');
+    setBogoEnabled(false);
+    setCustomerName('');
+    setCustomerPhone('');
+    setCustomerMatch(null);
     setCashReceived('');
     setPaymentOpen(false);
     saleInProgress.current = false;
@@ -430,23 +550,42 @@ function App() {
             aria-haspopup="true"
             onClick={() => setStoreMenuOpen((open) => !open)}
           >
-            <div className="store-icon">B</div>
+            <div className="store-icon">{(stores.find((store) => store.id === activeStoreId)?.name || 'B').slice(0, 1).toUpperCase()}</div>
             <div>
-              <strong>Boutique Store</strong>
-              <span>Colombo · Main store</span>
+              <strong>{stores.find((store) => store.id === activeStoreId)?.name || 'Boutique Store'}</strong>
+              <span>{stores.find((store) => store.id === activeStoreId)?.location || 'Main store'}</span>
             </div>
             <ChevronDown size={15} className={storeMenuOpen ? 'store-chevron open' : 'store-chevron'} />
           </button>
           {storeMenuOpen && (
             <div className="store-menu" role="group" aria-label="Store location">
-              <div className="store-menu-item" aria-current="true">
-                <span>
-                  <strong>Boutique Store</strong>
-                  <small>Colombo · Main store</small>
-                </span>
-                <Check size={15} aria-label="Current store" />
-              </div>
-              <p>Only one store is configured.</p>
+              {stores.map((store) => (
+                <button
+                  type="button"
+                  className="store-menu-item"
+                  key={store.id}
+                  aria-current={store.id === activeStoreId ? 'true' : undefined}
+                  onClick={async () => {
+                    setActiveStoreId(store.id);
+                    setStoreMenuOpen(false);
+                    setCart([]);
+                            setDiscount('');
+                            setBogoEnabled(false);
+                            setCustomerName('');
+                            setCustomerPhone('');
+                            setCashReceived('');
+                    await reloadCatalog();
+                  }}
+                >
+                  <span>
+                    <strong>{store.name}</strong>
+                    <small>{store.location || store.code}</small>
+                  </span>
+                  {store.id === activeStoreId && <Check size={15} aria-label="Current store" />}
+                </button>
+              ))}
+              <button type="button" className="store-menu-add" onClick={addStore}>+ Add store</button>
+              <p>Inventory is tracked separately at each store on this device.</p>
             </div>
           )}
           <div className="terminal-caption">
@@ -702,6 +841,40 @@ function App() {
                       </div>
                     )}
                     <div className="totals-area">
+                      <div className="checkout-growth-tools">
+                        <label className="checkout-promotion-toggle">
+                          <input
+                            type="checkbox"
+                            checked={bogoEnabled}
+                            onChange={(event) => setBogoEnabled(event.target.checked)}
+                          />
+                          <span>
+                            <strong>Buy 1, get 1 free</strong>
+                            <small>Same variant · {money(promotionDiscountCents)} off</small>
+                          </span>
+                        </label>
+                        <div className="loyalty-customer-fields">
+                          <input
+                            aria-label="Loyalty customer name"
+                            value={customerName}
+                            onChange={(event) => setCustomerName(event.target.value)}
+                            placeholder="Customer name (optional)"
+                          />
+                          <input
+                            aria-label="Loyalty customer phone"
+                            value={customerPhone}
+                            onChange={(event) => setCustomerPhone(event.target.value)}
+                            placeholder="Phone to earn loyalty points"
+                          />
+                          {customerPhone.trim() && (
+                            <small>
+                              {customerMatch
+                                ? `${customerMatch.points || 0} point balance · earn ${Math.floor(total / 100)} on this sale`
+                                : `Earn 1 point per ${money(100)} spent · saved on this device`}
+                            </small>
+                          )}
+                        </div>
+                      </div>
                       <div className="discount-control">
                         <div>
                           <span>Discount</span>
@@ -790,7 +963,7 @@ function App() {
           />
           <Route
             path="/inventory"
-            element={<InventoryPage catalog={catalog} reload={reloadCatalog} />}
+            element={<InventoryPage catalog={catalog} reload={reloadCatalog} storeId={activeStoreId} />}
           />
           <Route
             path="/receipts"
@@ -1010,7 +1183,7 @@ function App() {
   );
 }
 
-function InventoryPage({ catalog, reload }) {
+function InventoryPage({ catalog, reload, storeId }) {
   const [term, setTerm] = useState('');
   const [saved, setSaved] = useState(false);
   const [reconciliation, setReconciliation] = useState([]);
@@ -1185,7 +1358,7 @@ function InventoryPage({ catalog, reload }) {
     };
     const created = Date.now();
     try {
-      await db.transaction('rw', db.products, db.variants, db.movements, db.outbox, db.syncMeta, async () => {
+      await db.transaction('rw', db.products, db.variants, db.storeStocks, db.movements, db.outbox, db.syncMeta, async () => {
         if (isNewProduct || isEditing) await db.products.put(product);
         if (isEditing) await db.variants.put(variant);
         else await db.variants.add(variant);
@@ -1198,7 +1371,7 @@ function InventoryPage({ catalog, reload }) {
           'VARIANT_UPSERT',
           {
             ...variant,
-            storeId: 'darimac-demo-store',
+            storeId,
             openingStock: isEditing ? 0 : openingStock,
           },
           new Date(created + 1).toISOString(),
@@ -1206,13 +1379,14 @@ function InventoryPage({ catalog, reload }) {
         if (!isEditing && openingStock > 0) {
           await db.movements.add({
             id: makeId(),
-            storeId: 'darimac-demo-store',
+            storeId,
             variantId: variant.id,
             type: 'OPENING',
             quantity: openingStock,
             createdAt: variantEvent.createdAt,
             terminalId,
           });
+          await db.storeStocks.put({ storeId, variantId: variant.id, quantity: openingStock });
         }
         await db.outbox.add(variantEvent);
       });
@@ -1236,14 +1410,18 @@ function InventoryPage({ catalog, reload }) {
     await db.transaction(
       'rw',
       db.variants,
+      db.storeStocks,
       db.movements,
       db.outbox,
       db.syncMeta,
       async () => {
-        await db.variants.update(item.id, { stock });
+        await db.storeStocks.put({ storeId, variantId: item.id, quantity: stock });
+        if (storeId === 'darimac-demo-store') {
+          await db.variants.update(item.id, { stock });
+        }
         await db.movements.add({
           id: makeId(),
-          storeId: 'darimac-demo-store',
+          storeId,
           variantId: item.id,
           type: 'ADJUSTMENT',
           quantity: delta,
@@ -1252,7 +1430,7 @@ function InventoryPage({ catalog, reload }) {
         });
         await db.outbox.add(
           await enqueue('ADJUSTMENT', {
-            storeId: 'darimac-demo-store',
+            storeId,
             variantId: item.id,
             quantity: delta,
             createdAt,
@@ -1374,7 +1552,7 @@ function InventoryPage({ catalog, reload }) {
                 <th>PRICE</th>
                 <th>ON HAND</th>
                 <th>STATUS</th>
-                <th></th>
+                <th>ACTION</th>
               </tr>
             </thead>
             <tbody>
@@ -1549,7 +1727,7 @@ function ReceiptsPage({ sales, search, setSearch, onReturn, onView }) {
                 <th>PAYMENT</th>
                 <th>STATUS</th>
                 <th>TOTAL</th>
-                <th></th>
+                <th>ACTION</th>
               </tr>
             </thead>
             <tbody>
@@ -1590,20 +1768,26 @@ function ReceiptsPage({ sales, search, setSearch, onReturn, onView }) {
                   <td>
                     <strong>{money(sale.totalCents)}</strong>
                   </td>
-                  <td>
-                    <button
-                      className="text-button"
-                      onClick={() => onView(sale)}
-                    >
-                      View / print
-                    </button>
-                    <button
-                      className="text-button"
-                      onClick={() => onReturn(sale)}
-                      disabled={fullyReturned}
-                    >
-                      {fullyReturned ? 'Fully returned' : 'Return'} {!fullyReturned && <ArrowLeftRight size={14} />}
-                    </button>
+                  <td className="receipt-actions-cell">
+                    <div className="receipt-row-actions">
+                      <button
+                        type="button"
+                        className="secondary-button receipt-row-action"
+                        onClick={() => onView(sale)}
+                      >
+                        <Printer size={13} />
+                        View / print
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button receipt-row-action return-row-action"
+                        onClick={() => onReturn(sale)}
+                        disabled={fullyReturned}
+                      >
+                        {fullyReturned ? 'Fully returned' : 'Return'}
+                        {!fullyReturned && <ArrowLeftRight size={13} />}
+                      </button>
+                    </div>
                   </td>
                 </tr>
                 );
@@ -1629,8 +1813,8 @@ function ReceiptView({ receipt }) {
     <div className="receipt-paper">
       <div className="receipt-brand">
         <div className="receipt-logo">B</div>
-        <strong>BOUTIQUE STORE</strong>
-        <span>Colombo · Main store</span>
+        <strong>{receipt.storeName || 'BOUTIQUE STORE'}</strong>
+        <span>{receipt.storeLocation || 'Main store'}</span>
       </div>
       <div className="receipt-rule" />
       <div className="receipt-meta">
@@ -1638,6 +1822,8 @@ function ReceiptView({ receipt }) {
         <strong>{receipt.receiptId}</strong>
         <span>{new Date(receipt.createdAt).toLocaleString()}</span>
         <span>Terminal {receipt.terminalId}</span>
+        {receipt.customerName && <span>Customer: {receipt.customerName}</span>}
+        {receipt.promotionName && <span>Offer: {receipt.promotionName}</span>}
       </div>
       <div className="receipt-rule" />
       <div className="receipt-items">
@@ -1675,6 +1861,9 @@ function ReceiptView({ receipt }) {
           <span>
             Change <b>{money(receipt.payment?.changeCents)}</b>
           </span>
+        )}
+        {receipt.loyaltyPointsEarned > 0 && (
+          <span>Loyalty points earned <b>{receipt.loyaltyPointsEarned}</b></span>
         )}
       </div>
       <div className="receipt-rule" />

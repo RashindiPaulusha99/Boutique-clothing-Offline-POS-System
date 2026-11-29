@@ -27,7 +27,9 @@ public class SyncService {
         }
         String eventType = event.path("eventType").asText("");
         if (!eventType.equals("SALE") && !eventType.equals("RETURN") && !eventType.equals("ADJUSTMENT")
-            && !eventType.equals("PRODUCT_UPSERT") && !eventType.equals("VARIANT_UPSERT")) {
+            && !eventType.equals("PRODUCT_UPSERT") && !eventType.equals("VARIANT_UPSERT")
+            && !eventType.equals("STORE_UPSERT") && !eventType.equals("CUSTOMER_UPSERT")
+            && !eventType.equals("LOYALTY_EARN")) {
             throw new IllegalArgumentException("Unsupported event type");
         }
         String payload;
@@ -47,6 +49,9 @@ public class SyncService {
             else if (eventType.equals("RETURN")) processReturn(event.path("payload"));
             else if (eventType.equals("ADJUSTMENT")) processAdjustment(event.path("payload"));
             else if (eventType.equals("PRODUCT_UPSERT")) processProduct(event.path("payload"));
+            else if (eventType.equals("STORE_UPSERT")) processStore(event.path("payload"));
+            else if (eventType.equals("CUSTOMER_UPSERT")) processCustomer(event.path("payload"));
+            else if (eventType.equals("LOYALTY_EARN")) processLoyalty(eventId, event.path("payload"), event.path("createdAt").asText());
             else processVariant(event.path("payload"), event.path("createdAt").asText());
             jdbc.update("UPDATE sync_events SET status='synced', processed_at=now() WHERE idempotency_key=?", idempotencyKey);
             return false;
@@ -61,6 +66,7 @@ public class SyncService {
         UUID saleId = uuid(sale, "id");
         UUID storeId = stableUuid(sale.path("storeId").asText("darimac-demo-store"));
         UUID terminalId = stableUuid(sale.path("terminalId").asText("unknown-terminal"));
+        String customerId = sale.path("customerId").asText("");
         jdbc.update("""
             INSERT INTO pos_terminals (id, store_id, terminal_code, last_seen_at)
             VALUES (?, ?, ?, now())
@@ -68,12 +74,16 @@ public class SyncService {
             """, terminalId, storeId, sale.path("terminalId").asText("unknown-terminal"));
         int saleInserted = jdbc.update("""
             INSERT INTO sales (id, store_id, terminal_id, receipt_id, sequence_no, status, currency,
-              subtotal_cents, discount_cents, tax_cents, total_cents, created_at)
-            VALUES (?, ?, ?, ?, ?, 'PAID', ?, ?, ?, ?, ?, ?::timestamptz)
+              subtotal_cents, discount_cents, tax_cents, total_cents, promotion_discount_cents,
+              promotion_name, customer_id, created_at)
+            VALUES (?, ?, ?, ?, ?, 'PAID', ?, ?, ?, ?, ?, ?, ?, ?::uuid, ?::timestamptz)
             ON CONFLICT (id) DO NOTHING
             """, saleId, storeId, terminalId, sale.path("receiptId").asText(), sale.path("sequence").asLong(), sale.path("currency").asText("USD"),
             sale.path("subtotalCents").asLong(), sale.path("discountCents").asLong(), sale.path("taxCents").asLong(),
-            sale.path("totalCents").asLong(), sale.path("createdAt").asText());
+            sale.path("totalCents").asLong(), sale.path("promotionDiscountCents").asLong(0),
+            sale.path("promotionName").isNull() ? null : sale.path("promotionName").asText(),
+            customerId.isBlank() ? null : customerId,
+            sale.path("createdAt").asText());
         if (saleInserted == 0) return;
 
         JsonNode items = payload.path("items");
@@ -107,7 +117,7 @@ public class SyncService {
         JsonNode returned = payload.path("return");
         UUID returnId = uuid(returned, "id");
         UUID saleId = uuid(returned, "saleId");
-        UUID storeId = stableUuid("darimac-demo-store");
+        UUID storeId = stableUuid(returned.path("storeId").asText("darimac-demo-store"));
         String createdAt = returned.path("createdAt").asText();
         int returnInserted = jdbc.update("""
             INSERT INTO pos_returns (id, sale_id, receipt_id, refund_method, amount_cents, simulated, created_at)
@@ -158,6 +168,52 @@ public class SyncService {
             ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, description=EXCLUDED.description,
               category=EXCLUDED.category, active=EXCLUDED.active, updated_at=now()
             """, productId, name, payload.path("description").asText(""), category, payload.path("active").asBoolean(true));
+    }
+
+    private void processStore(JsonNode payload) {
+        UUID storeId = uuid(payload, "id");
+        String code = payload.path("code").asText("").trim();
+        String name = payload.path("name").asText("").trim();
+        if (code.isEmpty() || name.isEmpty()) {
+            throw new IllegalArgumentException("Store code and name are required");
+        }
+        jdbc.update("""
+            INSERT INTO stores (id, code, name, location)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET code=EXCLUDED.code, name=EXCLUDED.name,
+              location=EXCLUDED.location
+            """, storeId, code, name, payload.path("location").asText(""));
+    }
+
+    private void processCustomer(JsonNode payload) {
+        UUID customerId = uuid(payload, "id");
+        String name = payload.path("name").asText("").trim();
+        String phone = payload.path("phone").asText("").trim();
+        if (name.isEmpty() || phone.isEmpty()) {
+            throw new IllegalArgumentException("Customer name and phone are required");
+        }
+        String storeCode = payload.path("storeId").asText("");
+        UUID storeId = storeCode.isBlank() ? null : stableUuid(storeCode);
+        jdbc.update("""
+            INSERT INTO customers (id, store_id, display_name, phone)
+            VALUES (?, ?::uuid, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET display_name=EXCLUDED.display_name,
+              phone=EXCLUDED.phone
+            """, customerId, storeId, name, phone);
+    }
+
+    private void processLoyalty(UUID eventId, JsonNode payload, String createdAt) {
+        UUID customerId = uuid(payload, "customerId");
+        UUID saleId = uuid(payload, "saleId");
+        UUID storeId = stableUuid(payload.path("storeId").asText("darimac-demo-store"));
+        int points = payload.path("pointsDelta").asInt(0);
+        if (points <= 0) throw new IllegalArgumentException("Loyalty points must be positive");
+        jdbc.update("""
+            INSERT INTO loyalty_transactions (id, customer_id, store_id, sale_id,
+              points_delta, idempotency_key, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?::timestamptz)
+            ON CONFLICT (idempotency_key) DO NOTHING
+            """, eventId, customerId, storeId, saleId, points, eventId, createdAt);
     }
 
     private void processVariant(JsonNode payload, String createdAt) {

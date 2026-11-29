@@ -38,6 +38,36 @@ db.version(4)
         : 0,
     });
   });
+db.version(5)
+  .stores({
+    stores: 'id, &code, name, active',
+    storeStocks: '[storeId+variantId], storeId, variantId',
+  })
+  .upgrade(async (transaction) => {
+    const defaultStore = {
+      id: 'darimac-demo-store',
+      code: 'MAIN',
+      name: 'Boutique Store',
+      location: 'Colombo · Main store',
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
+    await transaction.table('stores').put(defaultStore);
+    const variants = await transaction.table('variants').toArray();
+    if (variants.length) {
+      await transaction.table('storeStocks').bulkPut(
+        variants.map((variant) => ({
+          storeId: defaultStore.id,
+          variantId: variant.id,
+          quantity: variant.stock || 0,
+        })),
+      );
+    }
+  });
+db.version(6).stores({
+  customers: 'id, name, phone, createdAt',
+  loyaltyTransactions: 'id, customerId, storeId, saleId, createdAt',
+});
 
 const sample = [
   [
@@ -225,10 +255,25 @@ export function seedCatalog() {
         });
       });
     });
-    await db.transaction('rw', db.products, db.variants, async () => {
+    await db.transaction('rw', db.products, db.variants, db.stores, db.storeStocks, async () => {
       if (await db.products.count()) return;
+      await db.stores.put({
+        id: 'darimac-demo-store',
+        code: 'MAIN',
+        name: 'Boutique Store',
+        location: 'Colombo · Main store',
+        active: true,
+        createdAt: new Date().toISOString(),
+      });
       await db.products.bulkAdd(products);
       await db.variants.bulkAdd(variants);
+      await db.storeStocks.bulkAdd(
+        variants.map((variant) => ({
+          storeId: 'darimac-demo-store',
+          variantId: variant.id,
+          quantity: variant.stock,
+        })),
+      );
     });
   })().finally(() => {
     seedInProgress = undefined;

@@ -12,7 +12,13 @@ export async function createLocalSale({
   cashReceived,
   terminalId,
   storeId,
+  storeName = 'Boutique Store',
+  storeLocation = '',
   currency = 'USD',
+  customer = null,
+  loyaltyPointsEarned = 0,
+  promotionDiscountCents = 0,
+  promotionName = null,
 }) {
   if (!cart.length) throw new Error('Cannot complete an empty sale');
   if (!['cash', 'card'].includes(tender))
@@ -38,27 +44,71 @@ export async function createLocalSale({
     size: line.size,
     unitPriceCents: line.priceCents,
     quantity: line.quantity,
-    discountCents: subtotal
-      ? Math.round(
-          discountCents * ((line.priceCents * line.quantity) / subtotal),
-        )
-      : 0,
+    discountCents: 0,
     taxRate: Number(taxRate) || 0,
   }));
+  const requestedBogoDiscountCents = cart.reduce(
+    (sum, line) => sum + Math.floor(line.quantity / 2) * line.priceCents,
+    0,
+  );
+  const appliedBogoDiscountCents = Math.min(
+    Math.max(0, promotionDiscountCents),
+    requestedBogoDiscountCents,
+  );
+  let bogoDiscountAllocated = 0;
+  let lastBogoItemIndex = -1;
+  saleItems.forEach((item, index) => {
+    const requestedLineDiscount =
+      Math.floor(cart[index].quantity / 2) * cart[index].priceCents;
+    if (requestedLineDiscount > 0) lastBogoItemIndex = index;
+    const appliedLineDiscount = requestedBogoDiscountCents
+      ? Math.floor(
+          (appliedBogoDiscountCents * requestedLineDiscount) /
+            requestedBogoDiscountCents,
+        )
+      : 0;
+    item.discountCents = appliedLineDiscount;
+    bogoDiscountAllocated += appliedLineDiscount;
+  });
+  if (lastBogoItemIndex >= 0) {
+    saleItems[lastBogoItemIndex].discountCents +=
+      appliedBogoDiscountCents - bogoDiscountAllocated;
+  }
+  const manualDiscountCents = Math.max(
+    0,
+    discountCents - appliedBogoDiscountCents,
+  );
+  let manualDiscountAllocated = 0;
+  saleItems.forEach((item, index) => {
+    const lineGross = item.unitPriceCents * item.quantity;
+    const manualShare =
+      index === saleItems.length - 1
+        ? manualDiscountCents - manualDiscountAllocated
+        : subtotal
+          ? Math.floor((manualDiscountCents * lineGross) / subtotal)
+          : 0;
+    item.discountCents += manualShare;
+    manualDiscountAllocated += manualShare;
+  });
   await db.transaction(
     'rw',
     db.sales,
     db.saleItems,
     db.variants,
+    db.storeStocks,
     db.movements,
     db.outbox,
     db.syncMeta,
+    db.customers,
+    db.loyaltyTransactions,
     async () => {
       for (const line of cart) {
         const variant = await db.variants.get(line.variantId);
+        const stock = await db.storeStocks.get([storeId, line.variantId]);
+        const availableStock = stock?.quantity ?? 0;
         if (!variant || !Number.isInteger(line.quantity) || line.quantity < 1)
           throw new Error('Cart variant is unavailable on this terminal');
-        if (variant.stock < line.quantity)
+        if (availableStock < line.quantity)
           throw new Error(`Insufficient local stock for ${line.sku}`);
       }
       const sequence = (await db.sales.count()) + 1;
@@ -74,6 +124,14 @@ export async function createLocalSale({
         sequence,
         terminalId,
         storeId,
+        storeName,
+        storeLocation,
+        customerId: customer?.id || null,
+        customerName: customer?.name || null,
+        customerPhone: customer?.phone || null,
+        loyaltyPointsEarned: Math.max(0, Math.floor(loyaltyPointsEarned)),
+        promotionDiscountCents: Math.max(0, Math.floor(promotionDiscountCents)),
+        promotionName,
         createdAt: now,
         status: 'paid',
         currency,
@@ -89,13 +147,42 @@ export async function createLocalSale({
           simulated: tender === 'card',
         },
       };
+      if (customer) {
+        const savedCustomer = await db.customers.get(customer.id);
+        if (!savedCustomer) {
+          if (!customer.name?.trim() || !customer.phone?.trim())
+            throw new Error('Loyalty customer name and phone are required');
+          await db.outbox.add(
+            await enqueue('CUSTOMER_UPSERT', {
+              ...customer,
+              name: customer.name.trim(),
+              phone: customer.phone.trim(),
+              storeId,
+            }),
+          );
+        }
+        await db.customers.put({
+          ...savedCustomer,
+          ...customer,
+          points: (savedCustomer?.points || 0) + savedSale.loyaltyPointsEarned,
+          updatedAt: now,
+        });
+      }
       await db.sales.add(savedSale);
       await db.saleItems.bulkAdd(saleItems);
       for (const line of saleItems) {
-        const variant = await db.variants.get(line.variantId);
-        await db.variants.update(line.variantId, {
-          stock: (variant?.stock || 0) - line.quantity,
+        const currentStock = await db.storeStocks.get([storeId, line.variantId]);
+        await db.storeStocks.put({
+          storeId,
+          variantId: line.variantId,
+          quantity: (currentStock?.quantity || 0) - line.quantity,
         });
+        if (storeId === 'darimac-demo-store') {
+          const variant = await db.variants.get(line.variantId);
+          await db.variants.update(line.variantId, {
+            stock: (variant?.stock || 0) - line.quantity,
+          });
+        }
         await db.movements.add({
           id: makeId(),
           storeId,
@@ -110,6 +197,23 @@ export async function createLocalSale({
       await db.outbox.add(
         await enqueue('SALE', { sale: savedSale, items: saleItems }),
       );
+      if (customer && savedSale.loyaltyPointsEarned > 0) {
+        const pointsEvent = await enqueue('LOYALTY_EARN', {
+          customerId: customer.id,
+          storeId,
+          saleId,
+          pointsDelta: savedSale.loyaltyPointsEarned,
+        });
+        await db.loyaltyTransactions.add({
+          id: pointsEvent.id,
+          customerId: customer.id,
+          storeId,
+          saleId,
+          pointsDelta: savedSale.loyaltyPointsEarned,
+          createdAt: pointsEvent.createdAt,
+        });
+        await db.outbox.add(pointsEvent);
+      }
     },
   );
   return { ...savedSale, items: saleItems };
@@ -127,6 +231,7 @@ export async function createLocalReturn({ sale, requestedItems, terminalId }) {
     db.saleItems,
     db.returns,
     db.variants,
+    db.storeStocks,
     db.movements,
     db.outbox,
     db.syncMeta,
@@ -196,10 +301,18 @@ export async function createLocalReturn({ sale, requestedItems, terminalId }) {
       };
       await db.returns.add(record);
       for (const item of items) {
-        const current = await db.variants.get(item.variantId);
-        await db.variants.update(item.variantId, {
-          stock: (current?.stock || 0) + item.quantity,
+        const current = await db.storeStocks.get([sale.storeId, item.variantId]);
+        await db.storeStocks.put({
+          storeId: sale.storeId,
+          variantId: item.variantId,
+          quantity: (current?.quantity || 0) + item.quantity,
         });
+        if (sale.storeId === 'darimac-demo-store') {
+          const variant = await db.variants.get(item.variantId);
+          await db.variants.update(item.variantId, {
+            stock: (variant?.stock || 0) + item.quantity,
+          });
+        }
         await db.movements.add({
           id: makeId(),
           storeId: sale.storeId,
