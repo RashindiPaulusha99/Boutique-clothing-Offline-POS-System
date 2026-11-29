@@ -9,7 +9,7 @@ An offline-first point of sale MVP for a clothing store. The repository is split
 - Java 17 / Spring Boot API, PostgreSQL/Flyway schema, demo catalog, idempotent sale/return/adjustment ingestion, and a negative-stock reconciliation ledger.
 - PWA shell caching and a daily encrypted PostgreSQL dump workflow (requires repository secrets).
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the data model, offline design, cost assumptions, and current limitations. The dated plan and future commit sequence are in [PLAN.md](PLAN.md).
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the data model, offline design, and dated cost estimate. See [OPERATIONS.md](OPERATIONS.md) for deployment setup, environment variables, backup/restore, and operating procedures. The dated plan and future commit sequence are in [PLAN.md](PLAN.md).
 
 ## Run locally
 
@@ -18,7 +18,7 @@ Requirements: Node.js 20+, Java 17+, Maven 3.9+, and a locally installed Postgre
 1. Start PostgreSQL using the service installed on your computer, then create the project database. For example, from PowerShell with PostgreSQL command-line tools on `PATH`:
 
    ```sh
-   createdb -U postgres darimac_pos
+   createdb -h localhost -p 5433 -U postgres darimac_pos
    ```
 
    You can also create a database named `darimac_pos` in pgAdmin. Keep PostgreSQL running while starting the API.
@@ -30,13 +30,13 @@ Requirements: Node.js 20+, Java 17+, Maven 3.9+, and a locally installed Postgre
    mvn spring-boot:run
    ```
 
-   Default local connection: `jdbc:postgresql://localhost:5432/darimac_pos`, user/password `postgres`/`postgres`. Override with `DATABASE_URL`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD`. `DATABASE_URL` must be a JDBC URL for the API.
+   Default local connection: `jdbc:postgresql://localhost:5433/darimac_pos`, user `postgres`, password `1234`. Change the password to the one configured in your PostgreSQL installer. Override with `DATABASE_URL`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD`; `DATABASE_URL` must be a JDBC URL. Spring Boot does not automatically load `.env` files, so set these in the terminal or your IDE run configuration before starting the API.
 
 3. In a second terminal, start the frontend:
 
    ```sh
    cd frontend
-   npm install
+   npm ci
    copy .env.example .env.local   # PowerShell: Copy-Item .env.example .env.local
    npm run dev
    ```
@@ -71,9 +71,9 @@ Requirements: Node.js 20+, Java 17+, Maven 3.9+, and a locally installed Postgre
 
 The first app load must download the app shell. Thereafter the installed PWA can reload offline. The API has no cloud catalog pull yet; both demo catalog seed sets are kept in sync in the client and migration.
 
-## Database backup workflow
+## Backup and operations
 
-`.github/workflows/daily-db-backup.yml` runs daily and can also be started manually. Configure `BACKUP_DATABASE_URL` and `BACKUP_AGE_RECIPIENT` in repository Actions secrets. The job encrypts each dump before storing a 30-day artifact. Keep the corresponding private age key offline and test a restore to a separate database. On a public repository, anyone with artifact access sees only encrypted backup bytes.
+The [operations guide](OPERATIONS.md#6-encrypted-database-backups) explains the daily encrypted backup workflow, required GitHub secrets, how to restore an artifact to a separate database, and what to check after recovery. The backup workflow is not active until its secrets are configured.
 
 ## Important limitations
 

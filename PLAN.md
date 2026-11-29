@@ -83,7 +83,7 @@ Each step should be committed independently once its acceptance check is met. No
 - Maintain `ARCHITECTURE.md` with the Mermaid system map, local/cloud choices, schema, conflict policy, cashier UX, future stores/BOGO/loyalty, and dated cost sources.
 - Keep README setup, demo workflow, backup setup/restore, limitations, and production safeguards accurate.
 
-**Current state:** both documents exist; update after test/deployment results.
+**Current state:** architecture, cost estimate, and no-Docker deployment/operations runbook are documented. Pricing sources were checked 29 November 2026; the estimate is $18/month before domain, tax, and overages. Deployment, GitHub backup secrets, and a restore drill are not configured or verified.
 
 ### 10. `deploy: prepare public demo configuration`
 

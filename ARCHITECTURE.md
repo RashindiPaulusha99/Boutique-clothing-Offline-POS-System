@@ -65,28 +65,33 @@ UUID IDs are generated on the terminal for sale/return/event records. Seeded cat
 
 ## 3. Deployment and monthly cost estimate
 
-### Small demo / first store target
+### Small demo / first store estimate
 
-One store, two terminals, 4,000 variants, low traffic, and no product images or large file uploads. The proposed starter configuration uses Render static hosting for the frontend, a small always-on Render Java service, Render Postgres, and a daily encrypted `pg_dump` artifact from GitHub Actions. The app's static payload and 4,000-row catalog are expected to fit the included bandwidth/storage quotas; verify actual usage after deployment.
+**Checked 29 November 2026.** Estimate for one store, two terminals, about 4,000 variants, low traffic, and no product images. To honor the no-Docker requirement, run Java 17 as a native `systemd` service on a 2 GB DigitalOcean Droplet, use Render for the static frontend and managed PostgreSQL, and GitHub Actions for encrypted logical backups. Render does not offer a native JVM runtime; its Java deployments require Docker ([runtime support](https://render.com/docs/native-runtimes), [language support](https://render.com/docs/language-support)). This is a starting estimate, not a quote; verify region, workspace, storage, and usage before launch.
 
-| Line item | Monthly estimate (USD) | Assumption |
+| Line item | Monthly estimate (USD) | Included capacity and assumptions |
 |---|---:|---|
-| Frontend static hosting | $0 | Render static site; no paid domain or CDN add-on. |
-| Spring Boot backend | $7 | Render's smallest paid compute listed at $7/month; 512 MB RAM. The Java heap must be capped and observed. |
-| PostgreSQL | $6 | Render's smallest paid Postgres tier; 256 MB RAM. Paid Postgres has point-in-time recovery. |
-| Bandwidth | $0 included | Keep within the selected workspace's 5 GB monthly included amount; overages are not included in this estimate. |
-| Daily logical backup | $0 within quota | GitHub Actions scheduled `pg_dump`, encrypted to an offline `age` public key and retained 30 days as an artifact. GitHub Free includes 500 MB artifact storage; usage/retention above the quota may cost extra. |
-| **Estimated total** | **$13/month** | Before tax, domain, backup overages, and any scaling. |
+| React static site | $0 | Render static sites have no compute charge. No paid domain is included. |
+| Java API | $12 | DigitalOcean Basic Droplet, 1 vCPU / 2 GB RAM / 50 GB disk. Native Java process behind Nginx; one instance, no redundancy. |
+| PostgreSQL compute | $6 | Render 0.1 CPU / 256 MB, up to 100 connections. This is a small demo database. |
+| PostgreSQL storage | $0 included | First 1 GB SSD is included; additional database storage is $0.30/GB-month. |
+| Workspace subscription / bandwidth | $0 included | Render Hobby workspace includes 5 GB monthly public egress; additional bandwidth is $0.15/GB. Frontend and API traffic share the workspace allowance. |
+| Encrypted backup artifacts | $0 while within quota | GitHub Free allows 500 MB artifact storage. The workflow retains each encrypted daily dump for 30 days; monitor the aggregate artifact size. |
+| **Base estimate** | **$18/month** | Before tax, domain registration, added storage, bandwidth overage, or scaling. |
 
-Prices and plan limitations are based on [Render's pricing page](https://render.com/pricing), [Render's Postgres backup documentation](https://render.com/docs/postgresql-backups), and [GitHub Actions usage limits](https://docs.github.com/en/actions/reference/limits). The Render free Postgres tier is unsuitable for store data: it expires after 30 days and has no backup/recovery capability ([Render free service limits](https://render.com/docs/free)). GitHub artifact backups must remain encrypted because this repository may be public; keep the `age` private key offline and add the database URL and recipient public key as repository secrets.
+Render Hobby workspaces receive a three-day Postgres point-in-time recovery window for paid databases; Pro workspaces receive seven days. Recovery creates a separate database instance to validate before cutover. A paid Render database also supports manual logical exports retained for seven days. PITR is not a substitute for an independently stored backup. See [Render pricing](https://render.com/pricing), [workspace allowances](https://render.com/docs/new-workspace-plans), and [Postgres backup and recovery](https://render.com/docs/postgresql-backups). The free Postgres compute tier expires 30 days after creation and has no backups, so it is for evaluation only ([free service limitations](https://render.com/docs/free)). DigitalOcean lists the 2 GB Basic Droplet at $12/month ([Droplet pricing](https://www.digitalocean.com/pricing/droplets)).
 
-This estimate fits $0–$25 for a small demo/first-store setup, but it does **not** mean guaranteed high availability. The $7 API is a single instance, the small DB is resource constrained, and the included database recovery window is limited. Monitor memory, restore backups, and raise capacity as usage grows. Current configuration is not deployed; prices are estimates, not an invoice.
+GitHub Free currently includes 500 MB for Actions artifacts. The actual backup payload varies with the data and compression. If 30 days of artifacts approach that quota, move backups to a separately budgeted encrypted object store and verify that the workflow still succeeds; do not count the quota as unlimited backup storage ([GitHub Actions limits](https://docs.github.com/en/actions/reference/limits)). Keep the `age` private identity offline and out of the repository. The public recipient key and database connection secret are configured in repository Actions secrets.
 
-For an alternate Supabase setup, the Free plan currently has 500 MB database and 5 GB egress, can pause after one week of inactivity, and does not include automatic backups; Supabase Pro starts at $25/month and includes daily backups for seven days ([Supabase pricing](https://supabase.com/pricing), [backup policy](https://supabase.com/docs/guides/platform/backups)). Running the Java service in addition to Pro would push a managed production setup over the $25 target. Do not present a free sleeping database or one-instance API as a reliability guarantee.
+This $18 figure is an economical demo/first-store configuration, not a reliability commitment. The API is one small instance; database compute is limited; the free workspace bandwidth is shared. The API and database are in different provider networks, so choose nearby regions and account for latency and any provider egress charges. Monitor JVM memory, database connections, storage, egress, backup size, and sync backlog. Current configuration is not deployed, and actual traffic/performance has not been measured.
+
+### Alternate database estimate
+
+Supabase Pro is $25/month for the first project and includes $10/month in compute credits, enough for one Micro project, with 8 GB disk and seven days of daily backups. Paired with the $12 DigitalOcean API host and free Render static site, that is about **$37/month**, before overages/domain costs. Supabase Free is suitable only for evaluation: projects pause after one week of inactivity, database size is 500 MB, and automatic backups are not included. See [Supabase pricing](https://supabase.com/pricing) and [backup policy](https://supabase.com/docs/guides/platform/backups).
 
 ### Backup and recovery
 
-`.github/workflows/daily-db-backup.yml` runs daily at 02:17 UTC and supports manual dispatch. Set `BACKUP_DATABASE_URL` and `BACKUP_AGE_RECIPIENT` in repository Actions secrets. The restore operator downloads the encrypted artifact, decrypts it with the offline private key, and restores with `pg_restore`. Test restore to a separate database before relying on the process. Artifacts expire after 30 days; longer retention needs separate encrypted object storage and a revised cost estimate.
+The operating steps and restore commands are in [OPERATIONS.md](OPERATIONS.md). `.github/workflows/daily-db-backup.yml` runs daily at 02:17 UTC and supports manual dispatch. It uses `pg_dump` custom format, encrypts with `age`, and uploads a 30-day artifact. This workflow is not configured until `BACKUP_DATABASE_URL` and `BACKUP_AGE_RECIPIENT` are added as GitHub Actions secrets. Download, decrypt, and restore to a separate empty database before changing production configuration. Schedule restore drills and record the verified backup date and restore duration.
 
 ## 4. Cashier experience and growth
 
