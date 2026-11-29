@@ -71,6 +71,14 @@ Requirements: Node.js 20+, Java 17+, Maven 3.9+, and a locally installed Postgre
 
 The first app load must download the app shell. Thereafter the installed PWA can reload offline. The API has no cloud catalog pull yet; both demo catalog seed sets are kept in sync in the client and migration.
 
+## Netlify frontend demo
+
+The public repository is [Boutique-clothing-Offline-POS-System](https://github.com/RashindiPaulusha99/Boutique-clothing-Offline-POS-System). It includes `netlify.toml`, which configures Netlify to build the React app from `frontend`, publish `frontend/dist`, and route client-side paths to the app shell. In Netlify, choose **Add new project → Import an existing project**, connect this GitHub repository, and deploy using the detected settings. Netlify needs no database credentials to host the frontend.
+
+The frontend includes pre-seeded sample clothing items and a shared demo login: username `cashier`, password `Boutique123`. With no `VITE_API_BASE_URL` configured, a hosted frontend works as an offline-first browser demo: each browser keeps its sales in its own IndexedDB, and cloud sync is unavailable. To enable sync across devices, first deploy the Java API and PostgreSQL using [OPERATIONS.md](OPERATIONS.md), then set Netlify's `VITE_API_BASE_URL` to the public API origin and set the API's `POS_CORS_ORIGINS` to the exact Netlify site origin. Redeploy after changing the Vite environment variable.
+
+The demo login is client-side only and the API currently has no authentication. Use fictional demo data only; do not enter real customer or payment data. A live Netlify URL will be available after a Netlify account connects and deploys this repository.
+
 ## Backup and operations
 
 The [operations guide](OPERATIONS.md#6-encrypted-database-backups) explains the daily encrypted backup workflow, required GitHub secrets, how to restore an artifact to a separate database, and what to check after recovery. The backup workflow is not active until its secrets are configured.

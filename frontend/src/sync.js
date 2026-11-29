@@ -1,9 +1,13 @@
 import { db, makeId } from './db';
 
-const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
+const localApiUrl = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+  ? 'http://localhost:8080'
+  : '';
+const apiBase = import.meta.env.VITE_API_BASE_URL ?? localApiUrl;
 let syncing = false;
 
 export async function checkServerConnection() {
+  if (!apiBase) return false;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2500);
   try {

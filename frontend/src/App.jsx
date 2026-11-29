@@ -35,7 +35,10 @@ import { buildReceiptHistory, searchReceiptHistory } from './receiptHistory';
 import { createLocalReturn, createLocalSale } from './transactions';
 
 const CURRENCY = import.meta.env.VITE_CURRENCY || 'USD';
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
+const localApiUrl = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+  ? 'http://localhost:8080'
+  : '';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? localApiUrl;
 const AUTH_STORAGE_KEY = 'boutique-demo-user';
 const DEMO_USERNAME = 'cashier';
 const DEMO_PASSWORD = 'Boutique123';
