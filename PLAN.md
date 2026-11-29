@@ -60,7 +60,7 @@ Each step should be committed independently once its acceptance check is met. No
 - Probe API health, show API-connected state and pending count, send events chronologically, and retry with exponential backoff.
 - Preserve IDs across lost responses so retries cannot duplicate receipts or inventory movements.
 
-**Current state:** PWA and client outbox flow exist; run production-build offline checks and sync fault scenarios.
+**Current state:** PWA shell/assets are precached for offline reload. Local sales, receipts, inventory movements, and outbox events persist in IndexedDB. Dexie v4 adds a migrated per-terminal sequence; automatic startup/reconnect/periodic sync sends events in order, holds later events behind a retry, and uses stable idempotency IDs with exponential backoff. Production-build offline checks and sync fault scenarios remain to be verified.
 
 ### 7. `test: cover offline sales, sync, returns, and pricing`
 

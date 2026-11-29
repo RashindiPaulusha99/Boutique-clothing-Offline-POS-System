@@ -16,6 +16,28 @@ db.version(2).stores({
 db.version(3).stores({
   sales: 'id, &receiptId, createdAt, status, storeId, terminalId',
 });
+db.version(4)
+  .stores({
+    outbox: 'id, eventType, createdAt, status, nextAttemptAt, &sequence, [createdAt+id]',
+    syncMeta: 'key',
+  })
+  .upgrade(async (transaction) => {
+    const events = await transaction
+      .table('outbox')
+      .orderBy('[createdAt+id]')
+      .toArray();
+    events.forEach((event, index) => {
+      event.sequence = index + 1;
+    });
+    if (events.length) await transaction.table('outbox').bulkPut(events);
+    await transaction.table('syncMeta').put({
+      key: 'outboxClock',
+      sequence: events.length,
+      lastCreatedAt: events.length
+        ? Date.parse(events[events.length - 1].createdAt) || 0
+        : 0,
+    });
+  });
 
 const sample = [
   [

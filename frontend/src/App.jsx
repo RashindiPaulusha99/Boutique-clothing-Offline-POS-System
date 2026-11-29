@@ -1184,21 +1184,25 @@ function InventoryPage({ catalog, reload }) {
       active: true,
     };
     const created = Date.now();
-    const productEvent = enqueue('PRODUCT_UPSERT', product, new Date(created).toISOString());
-    const variantEvent = enqueue(
-      'VARIANT_UPSERT',
-      {
-        ...variant,
-        storeId: 'darimac-demo-store',
-        openingStock: isEditing ? 0 : openingStock,
-      },
-      new Date(created + 1).toISOString(),
-    );
     try {
-      await db.transaction('rw', db.products, db.variants, db.movements, db.outbox, async () => {
+      await db.transaction('rw', db.products, db.variants, db.movements, db.outbox, db.syncMeta, async () => {
         if (isNewProduct || isEditing) await db.products.put(product);
         if (isEditing) await db.variants.put(variant);
         else await db.variants.add(variant);
+        if (isNewProduct || isEditing) {
+          await db.outbox.add(
+            await enqueue('PRODUCT_UPSERT', product, new Date(created).toISOString()),
+          );
+        }
+        const variantEvent = await enqueue(
+          'VARIANT_UPSERT',
+          {
+            ...variant,
+            storeId: 'darimac-demo-store',
+            openingStock: isEditing ? 0 : openingStock,
+          },
+          new Date(created + 1).toISOString(),
+        );
         if (!isEditing && openingStock > 0) {
           await db.movements.add({
             id: makeId(),
@@ -1210,7 +1214,6 @@ function InventoryPage({ catalog, reload }) {
             terminalId,
           });
         }
-        if (isNewProduct || isEditing) await db.outbox.add(productEvent);
         await db.outbox.add(variantEvent);
       });
       await reload();
@@ -1235,6 +1238,7 @@ function InventoryPage({ catalog, reload }) {
       db.variants,
       db.movements,
       db.outbox,
+      db.syncMeta,
       async () => {
         await db.variants.update(item.id, { stock });
         await db.movements.add({
@@ -1247,7 +1251,7 @@ function InventoryPage({ catalog, reload }) {
           terminalId,
         });
         await db.outbox.add(
-          enqueue('ADJUSTMENT', {
+          await enqueue('ADJUSTMENT', {
             storeId: 'darimac-demo-store',
             variantId: item.id,
             quantity: delta,

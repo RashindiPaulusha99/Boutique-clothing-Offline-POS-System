@@ -52,6 +52,7 @@ export async function createLocalSale({
     db.variants,
     db.movements,
     db.outbox,
+    db.syncMeta,
     async () => {
       for (const line of cart) {
         const variant = await db.variants.get(line.variantId);
@@ -107,7 +108,7 @@ export async function createLocalSale({
         });
       }
       await db.outbox.add(
-        enqueue('SALE', { sale: savedSale, items: saleItems }),
+        await enqueue('SALE', { sale: savedSale, items: saleItems }),
       );
     },
   );
@@ -128,6 +129,7 @@ export async function createLocalReturn({ sale, requestedItems, terminalId }) {
     db.variants,
     db.movements,
     db.outbox,
+    db.syncMeta,
     async () => {
       const originalSale = await db.sales.get(sale.id);
       if (!originalSale)
@@ -210,7 +212,7 @@ export async function createLocalReturn({ sale, requestedItems, terminalId }) {
           terminalId,
         });
       }
-      await db.outbox.add(enqueue('RETURN', { return: record }));
+      await db.outbox.add(await enqueue('RETURN', { return: record }));
     },
   );
   return record;

@@ -1692,14 +1692,23 @@ tbody tr:last-child td {
   }
 }
 @media print {
+  @page {
+    margin: 0;
+  }
   body {
     background: white;
+    min-height: 0;
   }
   .app-shell,
   .modal-backdrop {
     background: white;
   }
+  .app-shell {
+    min-height: 0;
+    height: auto;
+  }
   .sidebar,
+  .main-area,
   .topbar,
   .page-heading,
   .pos-layout,
@@ -1724,6 +1733,8 @@ tbody tr:last-child td {
     margin: 0 auto;
     max-height: none;
     overflow: visible;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   .receipt-paper {
     padding: 0;
