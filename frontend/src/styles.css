@@ -1693,51 +1693,69 @@ tbody tr:last-child td {
 }
 @media print {
   @page {
-    margin: 0;
+    margin: 4mm;
   }
+  html,
   body {
     background: white;
+    width: auto;
+    height: auto !important;
     min-height: 0;
+    overflow: visible !important;
   }
-  .app-shell,
-  .modal-backdrop {
-    background: white;
+  #root {
+    height: auto !important;
+    min-height: 0 !important;
   }
   .app-shell {
+    background: white;
+    display: block !important;
     min-height: 0;
     height: auto;
   }
-  .sidebar,
-  .main-area,
-  .topbar,
-  .page-heading,
-  .pos-layout,
-  .subpage,
-  .modal-heading,
-  .receipt-actions,
-  .toast-notice {
+  .app-shell > :not(.modal-backdrop) {
     display: none !important;
   }
   .modal-backdrop {
-    position: static;
-    inset: auto;
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: auto;
+    bottom: auto;
+    width: 100%;
     display: block;
     padding: 0;
+    background: white;
+    backdrop-filter: none;
+  }
+  .modal-backdrop > :not(.receipt-modal) {
+    display: none !important;
   }
   .receipt-modal {
     width: 80mm;
     max-width: 80mm;
+    position: relative;
     box-shadow: none;
     border-radius: 0;
-    padding: 4mm;
+    padding: 0;
     margin: 0 auto;
     max-height: none;
     overflow: visible;
-    break-inside: avoid;
-    page-break-inside: avoid;
+    break-before: auto;
+    break-after: auto;
+    break-inside: auto;
+    page-break-before: auto;
+    page-break-after: auto;
+    page-break-inside: auto;
   }
   .receipt-paper {
     padding: 0;
+  }
+  .receipt-item,
+  .receipt-totals,
+  .receipt-thanks {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   .no-print {
     display: none !important;
