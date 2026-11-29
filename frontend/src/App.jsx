@@ -3,6 +3,7 @@ import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import {
   ArrowDownToLine,
   ArrowLeftRight,
+  AlertTriangle,
   Barcode,
   Check,
   ChevronDown,
@@ -30,6 +31,7 @@ import { calculateTotals } from './pricing';
 import { createLocalReturn, createLocalSale } from './transactions';
 
 const CURRENCY = import.meta.env.VITE_CURRENCY || 'USD';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
 const currencySymbol =
   new Intl.NumberFormat('en-US', {
     style: 'currency',
@@ -969,6 +971,9 @@ function App() {
 function InventoryPage({ catalog, reload }) {
   const [term, setTerm] = useState('');
   const [saved, setSaved] = useState(false);
+  const [reconciliation, setReconciliation] = useState([]);
+  const [physicalCounts, setPhysicalCounts] = useState({});
+  const [reconciliationMessage, setReconciliationMessage] = useState('');
   const [modal, setModal] = useState('');
   const [editingId, setEditingId] = useState('');
   const [formError, setFormError] = useState('');
@@ -987,6 +992,51 @@ function InventoryPage({ catalog, reload }) {
   const products = Array.from(
     new Map(catalog.map((item) => [item.product?.id, item.product])).values(),
   ).filter(Boolean);
+  const refreshReconciliation = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/inventory/reconciliation`, {
+        cache: 'no-store',
+      });
+      if (response.ok) {
+        const rows = await response.json();
+        setReconciliation(Array.isArray(rows) ? rows : []);
+      }
+    } catch {
+      // Keep the inventory page usable offline; reconciliation is server data.
+    }
+  }, []);
+  useEffect(() => {
+    refreshReconciliation();
+    const timer = setInterval(refreshReconciliation, 10000);
+    return () => clearInterval(timer);
+  }, [refreshReconciliation]);
+  const resolveReconciliation = async (entry) => {
+    const rawCount = physicalCounts[entry.id];
+    const countedQuantity = Number(rawCount);
+    if (rawCount === '' || rawCount === undefined || !Number.isInteger(countedQuantity) || countedQuantity < 0) {
+      setReconciliationMessage('Enter a whole number from the verified physical count.');
+      return;
+    }
+    setReconciliationMessage('');
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/inventory/reconciliation/${entry.id}/resolve`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ countedQuantity }),
+        },
+      );
+      if (!response.ok) {
+        setReconciliationMessage('Could not reconcile stock. Confirm the backend is running and try again.');
+        return;
+      }
+      setReconciliationMessage(`${entry.sku} reconciled to ${countedQuantity} units.`);
+      await refreshReconciliation();
+    } catch {
+      setReconciliationMessage('Stock could not be reconciled while offline. Try again when connected.');
+    }
+  };
   const rows = catalog.filter((item) =>
     `${item.product?.name} ${item.sku} ${item.barcode}`
       .toLowerCase()
@@ -1185,6 +1235,66 @@ function InventoryPage({ catalog, reload }) {
           {catalog.length} variants
         </span>
       </div>
+      {reconciliation.length > 0 && (
+        <section className="panel reconciliation-panel" role="region" aria-label="Stock reconciliation">
+          <div className="reconciliation-heading">
+            <AlertTriangle size={19} />
+            <div>
+              <strong>
+                {reconciliation.length} stock {reconciliation.length === 1 ? 'exception' : 'exceptions'} need review
+              </strong>
+              <p>
+                Paid offline sales remain recorded. Enter a verified physical count to reconcile cloud stock.
+              </p>
+            </div>
+          </div>
+          <div className="reconciliation-list">
+            {reconciliation.map((entry) => (
+              <div className="reconciliation-row" key={entry.id}>
+                <span>
+                  <strong>{entry.productName}</strong>
+                  <small>{entry.color} · {entry.size} · {entry.sku} · {entry.storeName}</small>
+                </span>
+                <div className="reconciliation-count">
+                  <b>{entry.currentQuantity} in cloud stock</b>
+                  <label>
+                    <span>Physical count</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={physicalCounts[entry.id] ?? ''}
+                      onChange={(event) =>
+                        setPhysicalCounts((counts) => ({
+                          ...counts,
+                          [entry.id]: event.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+                  <button
+                    className="primary-button inventory-action"
+                    onClick={() => resolveReconciliation(entry)}
+                    disabled={
+                      physicalCounts[entry.id] === undefined ||
+                      physicalCounts[entry.id] === '' ||
+                      !Number.isInteger(Number(physicalCounts[entry.id])) ||
+                      Number(physicalCounts[entry.id]) < 0
+                    }
+                  >
+                    Reconcile
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+          {reconciliationMessage && (
+            <p className="reconciliation-message" role="status">
+              {reconciliationMessage}
+            </p>
+          )}
+        </section>
+      )}
       <section className="panel inventory-panel">
         <div className="table-toolbar">
           <div>

@@ -41,7 +41,7 @@ The current client stores event states (`pending`, `processing`, `failed`, `sync
 
 ### Offline stock conflict
 
-Each terminal decrements its own IndexedDB copy immediately. If two disconnected terminals each sell the final unit, each paid sale and receipt remains valid. On sync the server applies both negative ledger movements; it does not reject the second sale. The resulting balance can be `-1`, and a reconciliation row flags that store/variant for a manager to investigate. A later physical count or audited stock adjustment resolves it. Inventory movements are append-only; a balance is a cached total and is never silently overwritten by a stale terminal snapshot.
+Each terminal decrements its own IndexedDB copy immediately. If two disconnected terminals each sell the final unit, each paid sale and receipt remains valid. On sync the server applies both negative ledger movements with atomic balance increments; it does not reject the second sale. The resulting balance can be `-1`, and a reconciliation row flags that store/variant for review. The inventory screen polls open exceptions; an operator enters a verified physical count, and the API locks the balance, appends an adjustment movement, sets the balance to that count, and resolves open exceptions for that variant/store in one transaction. Inventory movements are append-only; a balance is a cached total and is never silently overwritten by a stale terminal snapshot.
 
 ### Payments
 
@@ -105,7 +105,7 @@ Loyalty can add a customer lookup/selection and append earn/redeem entries to `l
 
 ## Current implementation gaps
 
-- The API is currently open for demo sync; add terminal enrollment/authentication and role checks before using real customer or sales data.
-- The backend accepts product/variant upserts, sales, returns, and stock adjustments. There is not yet a cloud catalog/stock pull endpoint or manager reconciliation UI.
+- The API is currently open for demo sync, including physical-count reconciliation; add terminal enrollment/authentication, manager role checks, and an audit actor before using real store data.
+- The backend accepts product/variant upserts, sales, returns, and stock adjustments. There is not yet a cloud catalog/stock pull endpoint.
 - Receipt/history, partial local returns, inventory adjustments, PWA shell, and API idempotency are implemented as an MVP. Focused frontend and backend unit tests are written, but they have not run in this environment; browser-level offline/reload/printing tests and deployment are still pending.
 - No external card provider, real refund processor, customer loyalty workflow, BOGO authoring UI, multi-store management UI, or production backup restore drill is configured.

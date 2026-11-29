@@ -52,7 +52,7 @@ Each step should be committed independently once its acceptance check is met. No
 - Process sale, return, and inventory adjustment events inside server transactions.
 - Use a unique idempotency key, append-only stock ledger, and reconciliation flags for negative stock.
 
-**Current state:** migration and API handle product/variant upserts, sales, returns, and stock adjustments. Sync keys are validated against event IDs, client checkout prevents duplicate submits, and server sale/return ID conflicts skip ledger writes. Database-backed behavior is still unverified until the backend runs against PostgreSQL.
+**Current state:** migration and API handle product/variant upserts, sales, returns, stock adjustments, and negative-stock reconciliation. A verified physical-count endpoint appends the correcting movement without deleting prior ledger entries. Sync keys are validated against event IDs, client checkout prevents duplicate submits, and server sale/return ID conflicts skip ledger writes. Database-backed behavior is still unverified until the backend runs against PostgreSQL.
 
 ### 6. `feat: support offline app shell and retry-safe sync`
 
