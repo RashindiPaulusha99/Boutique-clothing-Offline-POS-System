@@ -44,7 +44,7 @@ Each step should be committed independently once its acceptance check is met. No
 - Search past locally stored receipts, show/print historical receipts, and process full/partial item returns.
 - Enforce return quantity against sold quantities, restore local stock once, and queue a simulated refund event.
 
-**Current state:** partial-return writes and local receipt printing are implemented; test repeated/partial return edge cases and receipt actions.
+**Current state:** offline receipt lookup/printing, full or partial returns, local stock restoration, and queued refund sync are implemented. Receipt history shows partial/full return status and refund totals; fully returned receipts cannot be refunded again. Automated and browser-level edge-case verification is still pending.
 
 ### 5. `feat: add PostgreSQL schema and Spring sync API`
 

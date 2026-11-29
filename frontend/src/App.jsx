@@ -100,12 +100,44 @@ function App() {
   const [storeMenuOpen, setStoreMenuOpen] = useState(false);
 
   const refreshRecords = useCallback(async () => {
-    const [events, savedSales] = await Promise.all([
+    const [events, savedSales, savedReturns, savedItems] = await Promise.all([
       db.outbox.toArray(),
       db.sales.orderBy('createdAt').reverse().toArray(),
+      db.returns.toArray(),
+      db.saleItems.toArray(),
     ]);
+    const soldQuantities = new Map();
+    savedItems.forEach((item) => {
+      soldQuantities.set(
+        item.saleId,
+        (soldQuantities.get(item.saleId) || 0) + item.quantity,
+      );
+    });
+    const returnedBySale = new Map();
+    savedReturns.forEach((record) => {
+      const current = returnedBySale.get(record.saleId) || {
+        quantity: 0,
+        amountCents: 0,
+        count: 0,
+      };
+      current.quantity += (record.items || []).reduce(
+        (sum, item) => sum + item.quantity,
+        0,
+      );
+      current.amountCents += record.amountCents || 0;
+      current.count += 1;
+      returnedBySale.set(record.saleId, current);
+    });
     setPending(events.filter((e) => e.status !== 'synced').length);
-    setSales(savedSales);
+    setSales(
+      savedSales.map((sale) => ({
+        ...sale,
+        soldQuantity: soldQuantities.get(sale.id) || 0,
+        returnedQuantity: returnedBySale.get(sale.id)?.quantity || 0,
+        returnedAmountCents: returnedBySale.get(sale.id)?.amountCents || 0,
+        returnCount: returnedBySale.get(sale.id)?.count || 0,
+      })),
+    );
   }, []);
 
   useEffect(() => {
@@ -172,6 +204,14 @@ function App() {
     0,
     Math.round((Number(cashReceived) || 0) * 100) - total,
   );
+  const returnInputInvalid =
+    returnReceipt?.items.some((item) => {
+      const quantity = Number(returnQty[item.id] ?? 0);
+      const eligible = item.quantity - (returnReceipt.returned[item.id] || 0);
+      return !Number.isInteger(quantity) || quantity < 0 || quantity > eligible;
+    }) ?? false;
+  const hasReturnSelection =
+    returnReceipt?.items.some((item) => Number(returnQty[item.id]) > 0) ?? false;
 
   const addItem = (item) => {
     const found = cart.find((line) => line.variantId === item.id);
@@ -339,7 +379,7 @@ function App() {
     await reloadCatalog();
     await refreshRecords();
     syncPending().then(refreshRecords);
-    setNotice(`Refund recorded · ${money(record.amountCents)}`);
+    setNotice(`${money(record.amountCents)} refund saved on this device; local stock restored.`);
   };
 
   const matchingSales = sales.filter(
@@ -930,8 +970,8 @@ function App() {
               </button>
             </div>
             <p className="return-help">
-              Enter the quantity to return for each item. Refund is simulated
-              and the local stock will be restored.
+              Enter the quantity to return for each item. The refund is recorded
+              locally and the stock is restored before sync.
             </p>
             {returnReceipt.items.map((item) => (
               <div className="return-line" key={item.id}>
@@ -946,6 +986,7 @@ function App() {
                 <input
                   type="number"
                   min="0"
+                  step="1"
                   max={item.quantity - (returnReceipt.returned[item.id] || 0)}
                   value={returnQty[item.id] || 0}
                   onChange={(e) =>
@@ -957,6 +998,7 @@ function App() {
             <button
               className="primary-button return-confirm"
               onClick={completeReturn}
+              disabled={!hasReturnSelection || returnInputInvalid}
             >
               <ArrowLeftRight size={16} />
               Confirm return & refund
@@ -1507,7 +1549,17 @@ function ReceiptsPage({ sales, search, setSearch, onReturn, onView }) {
               </tr>
             </thead>
             <tbody>
-              {sales.map((sale) => (
+              {sales.map((sale) => {
+                const hasReturns = sale.returnedQuantity > 0;
+                const fullyReturned =
+                  sale.soldQuantity > 0 &&
+                  sale.returnedQuantity >= sale.soldQuantity;
+                const status = fullyReturned
+                  ? 'Returned'
+                  : hasReturns
+                    ? 'Partially returned'
+                    : 'Paid';
+                return (
                 <tr key={sale.id}>
                   <td>
                     <strong className="receipt-id">{sale.receiptId}</strong>
@@ -1522,7 +1574,14 @@ function ReceiptsPage({ sales, search, setSearch, onReturn, onView }) {
                     {sale.payment?.method}
                   </td>
                   <td>
-                    <span className="status-chip good">Paid</span>
+                    <span className={`status-chip ${hasReturns ? 'warning' : 'good'}`}>
+                      {status}
+                    </span>
+                    {hasReturns && (
+                      <small className="return-summary">
+                        {sale.returnCount} refund{sale.returnCount === 1 ? '' : 's'} · {money(sale.returnedAmountCents)}
+                      </small>
+                    )}
                   </td>
                   <td>
                     <strong>{money(sale.totalCents)}</strong>
@@ -1537,12 +1596,14 @@ function ReceiptsPage({ sales, search, setSearch, onReturn, onView }) {
                     <button
                       className="text-button"
                       onClick={() => onReturn(sale)}
+                      disabled={fullyReturned}
                     >
-                      Return <ArrowLeftRight size={14} />
+                      {fullyReturned ? 'Fully returned' : 'Return'} {!fullyReturned && <ArrowLeftRight size={14} />}
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           {!sales.length && (

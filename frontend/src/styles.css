@@ -1144,6 +1144,12 @@ tbody tr:last-child td {
   background: #fff5e7;
   color: #bc7d23;
 }
+.return-summary {
+  display: block;
+  margin-top: 4px;
+  color: #8a7b60;
+  font-size: 8px;
+}
 .payment-label {
   display: flex;
   align-items: center;
