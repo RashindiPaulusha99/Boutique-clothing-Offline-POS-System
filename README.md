@@ -5,15 +5,31 @@ An offline-first point of sale MVP for a clothing store. The repository is split
 ## What's here
 
 - React + JavaScript + Vite cashier app, using a Vuexy-inspired admin shell, Tailwind utilities, and the copied Vuexy Feather icon assets.
-- Dexie/IndexedDB catalog, cart checkout, cash and simulated-card tender, receipts, local inventory, partial returns, and durable sync outbox.
-- Java 17 / Spring Boot API, PostgreSQL/Flyway schema, demo catalog, idempotent sale/return/adjustment ingestion, and a negative-stock reconciliation ledger.
+- Dexie/IndexedDB catalog, cart checkout, cash and simulated-card tender, receipts, local inventory, partial returns, and a durable sync outbox.
+- Optional Java 17 / Spring Boot API and PostgreSQL/Flyway schema for later synchronization between terminals.
 - PWA shell caching and a daily encrypted PostgreSQL dump workflow (requires repository secrets).
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the data model, offline design, and dated cost estimate. See [OPERATIONS.md](OPERATIONS.md) for deployment setup, environment variables, backup/restore, and operating procedures. The dated plan and future commit sequence are in [PLAN.md](PLAN.md).
 
-## Run locally
+## Current demo mode
 
-Requirements: Node.js 20+, Java 17+, Maven 3.9+, and a locally installed PostgreSQL 16+ server.
+The current deployment target is a **frontend-only Netlify demo**. It uses pre-seeded clothing items and stores sales in the current browser's IndexedDB. No hosted backend or database is configured, so records stay on that browser/device and pending sync events will not upload or clear. The backend folder remains available for local development and a future connected deployment.
+
+## Run the frontend locally
+
+Requirements: Node.js 20+ and npm.
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173`. The frontend can run without PostgreSQL or the backend.
+
+### Optional: run the full local stack
+
+Requirements: Java 17+, Maven 3.9+, and a locally installed PostgreSQL 16+ server, in addition to Node.js 20+.
 
 1. Start PostgreSQL using the service installed on your computer, then create the project database. For example, from PowerShell with PostgreSQL command-line tools on `PATH`:
 
@@ -41,7 +57,7 @@ Requirements: Node.js 20+, Java 17+, Maven 3.9+, and a locally installed Postgre
    npm run dev
    ```
 
-   Open `http://localhost:5173`. Set `VITE_API_BASE_URL` in `.env.local` if the API uses another address. Local sales work if the API is down; queued events sync when `/api/health` becomes reachable.
+   Open `http://localhost:5173`. Set `VITE_API_BASE_URL` in `.env.local` if the API uses another address. Local sales work while the API is down; queued events sync when `/api/health` becomes reachable.
 
 4. For the installed offline experience, build and serve the PWA over localhost or HTTPS:
 
@@ -66,27 +82,27 @@ Requirements: Node.js 20+, Java 17+, Maven 3.9+, and a locally installed Postgre
 - Search for an item or type an exact SKU/barcode and press Enter; choose a category or product card as needed.
 - Adjust quantities and discount/tax, choose cash or simulated card, then complete checkout. Cash requires enough received amount and shows change.
 - Open **Sales & returns** to search, view/print a receipt, or enter full/partial return quantities. Refund confirmation is simulated.
-- Open **Inventory** to adjust a stock count. Sales, returns, and adjustments are stored in the local outbox and pushed in chronological order.
-- The sync badge checks the API health endpoint rather than relying only on the browser online event. The refresh icon retries unsynced events.
+- Open **Inventory** to adjust a stock count. Sales, returns, and adjustments are saved locally. They sync in chronological order only when an API has been configured and is reachable.
+- The sync badge checks API reachability. The refresh icon retries unsynced events when the API is available.
 
 The first app load must download the app shell. Thereafter the installed PWA can reload offline. The API has no cloud catalog pull yet; both demo catalog seed sets are kept in sync in the client and migration.
 
 ## Netlify frontend demo
 
-The public repository is [Boutique-clothing-Offline-POS-System](https://github.com/RashindiPaulusha99/Boutique-clothing-Offline-POS-System). It includes `netlify.toml`, which configures Netlify to build the React app from `frontend`, publish `frontend/dist`, and route client-side paths to the app shell. In Netlify, choose **Add new project → Import an existing project**, connect this GitHub repository, and deploy using the detected settings. Netlify needs no database credentials to host the frontend.
+The public repository is [Boutique-clothing-Offline-POS-System](https://github.com/RashindiPaulusha99/Boutique-clothing-Offline-POS-System), and the live POS demo is [boutique-offline-pos.netlify.app](https://boutique-offline-pos.netlify.app/). The root `netlify.toml` configures the build base as `frontend`, runs `npm ci && npm run build`, publishes `dist`, and routes client-side paths to the app shell. Netlify does not need database credentials for the current frontend-only demo.
 
-The frontend includes pre-seeded sample clothing items and a shared demo login: username `cashier`, password `Boutique123`. With no `VITE_API_BASE_URL` configured, a hosted frontend works as an offline-first browser demo: each browser keeps its sales in its own IndexedDB, and cloud sync is unavailable. To enable sync across devices, first deploy the Java API and PostgreSQL using [OPERATIONS.md](OPERATIONS.md), then set Netlify's `VITE_API_BASE_URL` to the public API origin and set the API's `POS_CORS_ORIGINS` to the exact Netlify site origin. Redeploy after changing the Vite environment variable.
+The frontend includes pre-seeded sample clothing items and a shared demo login: username `cashier`, password `Boutique123`. Each browser profile keeps its sales in its own IndexedDB; there is no cross-browser or cross-device sync in this demo. To add synchronization later, deploy the Java API and PostgreSQL using [OPERATIONS.md](OPERATIONS.md), then configure Netlify's `VITE_API_BASE_URL` and the API's `POS_CORS_ORIGINS` and redeploy.
 
-The demo login is client-side only and the API currently has no authentication. Use fictional demo data only; do not enter real customer or payment data. A live Netlify URL will be available after a Netlify account connects and deploys this repository.
+The demo login is client-side only and the optional backend API currently has no authentication. Use fictional demo data only; do not enter real customer or payment data.
 
 ## Backup and operations
 
-The [operations guide](OPERATIONS.md#6-encrypted-database-backups) explains the daily encrypted backup workflow, required GitHub secrets, how to restore an artifact to a separate database, and what to check after recovery. The backup workflow is not active until its secrets are configured.
+The [operations guide](OPERATIONS.md) applies when you choose to deploy the optional Java API and PostgreSQL backend. Its daily encrypted backup workflow is not part of the current frontend-only demo and requires GitHub secrets before it can run.
 
 ## Important limitations
 
 - The API endpoints are open for the fictional-data demo. Do not connect real store/customer data until terminal authentication, authorization, and audit controls are added.
 - Card tender and refunds are simulations; no financial provider is connected.
 - Negative stock is accepted to preserve paid receipts, then flagged for manager reconciliation.
-- Store creation/switching, same-variant buy-one-get-one, and offline loyalty point earning are available in the current MVP. Promotion authoring, point redemption/refund reversal, cloud customer point-balance download, production auth, end-to-end coverage, and public deployment remain follow-up work.
+- Store creation/switching, same-variant buy-one-get-one, and offline loyalty point earning are available in the current MVP. Promotion authoring, point redemption/refund reversal, cloud customer point-balance download, production auth, end-to-end coverage, and the frontend public deployment and backend sync remain follow-up work.
 - Free hosting is for assessment demos only. The proposed paid first-store estimate and its limits are documented in the architecture file; no deployment or reliability SLA is claimed.
